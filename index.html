@@ -1,0 +1,2104 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>منظومة إدارة المخزون وإصدار الفواتير — مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)</title>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=5.2">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
+</head>
+<body>
+
+<div class="loader-overlay" id="globalLoader">
+  <div class="loader-card">
+    <div class="loader-visual">
+      <div class="spinner"></div>
+      <img src="logo.jpg" alt="MEi Group" class="loader-logo" onerror="this.style.display='none'">
+    </div>
+    <span class="loader-step-badge" id="loaderStepBadge">جاري المعالجة</span>
+    <div class="loader-title" id="loaderText">جاري الاتصال بخادم المنظومة...</div>
+    <div class="loader-sub" id="loaderSubText">يرجى الانتظار لحظات، يتم تنفيذ العملية وتحديث السجلات بدقة</div>
+    <div class="loader-progress-track">
+      <div class="loader-progress-bar" id="loaderProgressBar"></div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<datalist id="entitiesDatalist"></datalist>
+
+<section id="loginView">
+  <div class="login-card">
+    <img src="logo.jpg" alt="شعار مجموعة المحمدين" class="brand-logo" onerror="this.style.display='none'">
+    <h1 class="brand-title">MEi Group</h1>
+    <div class="login-subtitle">
+      منظومة إدارة المخزون وإصدار الفواتير<br>
+      لدى مجموعة المحمدين للتجارة والاستيراد والتصدير
+    </div>
+
+    <div id="loginAlert" class="alert-box alert-error"></div>
+
+    <form id="loginForm" onsubmit="handleLogin(event)">
+      <div class="form-group">
+        <label for="loginUser">اسم المستخدم والمسمى الوظيفي:</label>
+        <select id="loginUser" required>
+          <option value="" disabled selected>جاري تحميل قائمة المستخدمين المعتمدين...</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="loginPin">رمز الدخول الشخصي (PIN):</label>
+        <input type="password" id="loginPin" inputmode="numeric" required placeholder="أدخل رمز الدخول الشخصي..." autocomplete="current-password">
+      </div>
+
+      <button type="submit" id="loginBtn" class="btn btn-primary btn-block" style="padding:13px; font-size:15.5px;">
+        🔐 تسجيل الدخول الآمن
+      </button>
+    </form>
+  </div>
+
+  <div class="footer">تم التطوير بواسطة م. أحمد عزوز - قسم التطوير - مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)</div>
+</section>
+
+<div id="appView">
+  <header class="topbar">
+    <div class="topbar-brand">
+      <img src="logo.jpg" alt="MEi Logo" onerror="this.style.display='none'">
+      <div>
+        <div class="topbar-title">منظومة إدارة المخزون وإصدار الفواتير لدى مجموعة المحمدين للتجارة والاستيراد والتصدير</div>
+        <div class="topbar-sub">
+          <span id="lastSyncText">متصل بقاعدة بيانات قسم التطوير — MEi Group</span>
+          <span class="sync-live-pill" id="autoSyncPill"><span class="sync-dot"></span>مزامنة تلقائية مفعّلة</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="user-chip">
+        <span id="navUserName">-</span>
+        <span class="role-badge" id="navUserTitle">-</span>
+      </div>
+      <button type="button" class="btn btn-top btn-settings-top" id="btnOpenFinancePricingSettings" style="display:none;" onclick="openFinancePricingSettingsModal()">⚙️ إعدادات تسعير المالية</button>
+      <button type="button" class="btn btn-top" onclick="syncAllData(false, true)">🔄 مزامنة فورية</button>
+      <button type="button" class="btn btn-top" onclick="handleLogout(false)">🚪 تسجيل الخروج</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="notif-bar" id="notifBar">
+      <div class="notif-bar-header">
+        <div class="notif-bar-title" onclick="toggleNotifBar()">
+          <span>🔔 مركز الإشعارات والطلبات المعلقة</span>
+          <span class="notif-count-badge" id="notifCountBadge">0</span>
+        </div>
+        <div class="notif-header-actions">
+          <button type="button" class="notif-ctrl-btn sound-on" id="btnNotifSoundToggle" onclick="toggleNotifSound()">🔊 الصوت: مفعّل</button>
+          <button type="button" class="notif-ctrl-btn" onclick="testNotifSound()">🔔 اختبار الصوت</button>
+          <button type="button" class="notif-ctrl-btn" onclick="markAllNotifsRead()">✓ تعليم الكل كمقروء</button>
+          <button type="button" class="notif-ctrl-btn danger" onclick="deleteAllNotifs()">🗑️ حذف الكل</button>
+          <button type="button" class="notif-ctrl-btn" id="notifToggleBtn" onclick="toggleNotifBar()">إخفاء القائمة</button>
+        </div>
+      </div>
+      <div class="notif-list" id="notifList"></div>
+    </section>
+
+    <div class="kpi-grid" id="kpiGridContainer"></div>
+
+    <nav class="nav-tabs" id="mainNavTabs">
+      <button type="button" class="nav-tab" id="navTabInventory" data-tab="inventory" onclick="switchTab('inventory')">
+        📦 جرد المخزون
+      </button>
+      <button type="button" class="nav-tab tab-inv" id="navTabInvoicing" data-tab="invoicing" onclick="switchTab('invoicing')">
+        🧾 إصدار فاتورة <span class="cart-count-pill" id="badgeCartInv">0</span>
+      </button>
+      <button type="button" class="nav-tab" id="navTabInvoicesList" data-tab="invoices" onclick="switchTab('invoices')">
+        📑 سجل الفواتير
+      </button>
+      <button type="button" class="nav-tab tab-prq" id="navTabSalesPriceReqs" data-tab="sales-prq" onclick="switchTab('sales-prq')">
+        🏷️ سجل طلبات الأسعار <span class="cart-count-pill" id="badgePendingSalesPrq">0</span>
+      </button>
+      <button type="button" class="nav-tab tab-sales-req" id="navTabSalesReqs" data-tab="sales-reqs" onclick="switchTab('sales-reqs')">
+        📨 طلبات الفوترة الواردة <span class="cart-count-pill" id="badgePendingSalesReq">0</span>
+      </button>
+      <button type="button" class="nav-tab tab-fin" id="navTabFinance" data-tab="finance" onclick="switchTab('finance')">
+        💼 فواتير الإدارة المالية <span class="cart-count-pill" id="badgePendingFin">0</span>
+      </button>
+      <button type="button" class="nav-tab tab-prq" id="navTabPriceReqs" data-tab="price-reqs" onclick="switchTab('price-reqs')">
+        🏷️ طلبات الأسعار <span class="cart-count-pill" id="badgeCartPrq">0</span>
+      </button>
+      <button type="button" class="nav-tab tab-out" id="navTabWhOrders" data-tab="wh-orders" onclick="switchTab('wh-orders')">
+        🔔 طلبات التسليم الواردة <span class="cart-count-pill" id="badgePendingWh">0</span>
+      </button>
+      <button type="button" class="nav-tab tab-out" id="navTabOut" data-tab="out" onclick="switchTab('out')">
+        📤 إذن تسليم <span class="cart-count-pill" id="badgeCartOut">0</span>
+      </button>
+      <button type="button" class="nav-tab tab-in" id="navTabIn" data-tab="in" onclick="switchTab('in')">
+        📥 إضافة / مرتجع <span class="cart-count-pill" id="badgeCartIn">0</span>
+      </button>
+      <button type="button" class="nav-tab" id="navTabArchive" data-tab="archive" onclick="switchTab('archive')">
+        📋 أرشيف المخزن
+      </button>
+      <button type="button" class="nav-tab" id="navTabAnalytics" data-tab="analytics" onclick="switchTab('analytics')">
+        📊 التحليلات والركود
+      </button>
+    </nav>
+
+    <section id="tab-inventory" class="tab-panel" style="display:none;">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">📦 جرد ومتابعة أرصدة المخزون المتاح</h2>
+          <div class="header-actions">
+            <span style="font-size:13px; color:var(--text-muted); font-weight:700;">
+              المعروض: <strong id="invFilteredCount" style="color:var(--primary-blue);">0</strong> صنف
+            </span>
+            <button type="button" class="btn btn-primary btn-sm" id="btnOpenStockAdjTop" style="display:none;" onclick="openStockAdjModal('')">⚖️ تسوية جردية</button>
+            <button type="button" class="btn btn-warning btn-sm" onclick="exportLowStockExcel()">⚠️ تصدير النواقص Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" onclick="exportInventoryExcel()">📊 تصدير الجرد Excel</button>
+          </div>
+        </div>
+
+        <div id="oldCodeDupAlert" class="alert-box alert-warning"></div>
+
+        <div class="top-search-bar">
+          <span class="top-search-icon">🔍</span>
+          <input type="text" class="top-search-input" id="invSearch" placeholder="ابحث بكود المنتج، كود المنتج القديم، أو الوصف (يدعم قارئ الباركود)..." oninput="onInvSearchInput()" onkeydown="handleInvSearchKey(event)">
+        </div>
+
+        <div class="toolbar">
+          <div class="filter-pills">
+            <button type="button" class="pill-btn" data-filter="all" onclick="setInvFilter('all')">جميع الأصناف</button>
+            <button type="button" class="pill-btn active" data-filter="inStock" onclick="setInvFilter('inStock')">المتوفر فقط</button>
+            <button type="button" class="pill-btn" data-filter="byQty" onclick="setInvFilter('byQty')">حسب الكمية</button>
+            <button type="button" class="pill-btn" data-filter="low" onclick="setInvFilter('low')">رصيد منخفض</button>
+            <button type="button" class="pill-btn" data-filter="zero" onclick="setInvFilter('zero')">غير متوفر</button>
+            <button type="button" class="pill-btn" data-filter="unpriced" onclick="setInvFilter('unpriced')">غير مسعر</button>
+          </div>
+          <div id="invDivFilterWrap" style="display:none; min-width:205px;">
+            <select id="invDivisionFilter" onchange="onInvSearchInput()">
+              <option value="">جميع الأقسام (Nefertity + MEi)</option>
+              <option value="Nefertity">قسم المفروشات (Nefertity)</option>
+              <option value="MEi">قسم الملابس (MEi)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>كود المنتج</th>
+                <th>كود المنتج القديم</th>
+                <th style="text-align:center;">القسم</th>
+                <th>الوصف</th>
+                <th id="thInvCostCol" style="text-align:center; display:none;">التكلفة (EGP)</th>
+                <th id="thInvFinInitPriceCol" style="text-align:center; display:none;">سعر البيع المبدئي (EGP)</th>
+                <th style="text-align:center;">الكمية المتاحة</th>
+                <th style="text-align:center;">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="invTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="pagination">
+          <div id="invPageInfo">صفحة 1 من 1</div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-outline btn-sm" id="btnPrevPage" onclick="changeInvPage(-1)">السابق</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnNextPage" onclick="changeInvPage(1)">التالي</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-invoicing" class="tab-panel" style="display:none;">
+      <div class="source-permit-banner" id="sourcePermitBanner">
+        <div id="sourcePermitBannerText"></div>
+        <button type="button" class="btn btn-outline btn-xs" onclick="clearSourcePermitLink()">✕ إلغاء الربط والبدء بفاتورة جديدة</button>
+      </div>
+
+      <div class="invoice-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title" style="color:var(--accent-purple);">🧾 بيانات الفاتورة والتسعير</h2>
+            <span class="draft-badge">مسودة محفوظة تلقائياً</span>
+          </div>
+
+          <div id="invCreateAlert" class="alert-box alert-error"></div>
+
+          <div class="form-group">
+            <label>مُصدر الفاتورة:</label>
+            <input type="text" id="invIssuerDisplay" disabled style="font-weight:700; color:var(--primary-blue);">
+          </div>
+
+          <div class="form-group">
+            <label>تصنيف الفاتورة (السريال التراكمي):</label>
+            <div class="mode-switch purple tri" style="margin-bottom:4px;">
+              <button type="button" id="btnInvTypeLOC" class="active" onclick="setInvType('LOC')">محلي (LOC)</button>
+              <button type="button" id="btnInvTypeTAX" onclick="setInvType('TAX')">ضريبي (TAX)</button>
+              <button type="button" id="btnInvTypeEXP" onclick="setInvType('EXP')">تصدير (EXP)</button>
+            </div>
+            <div id="invSerialPreviewText" style="font-size:11.5px; color:var(--text-muted); font-weight:700; direction:ltr; text-align:right;"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="invCustomerInput">اسم العميل / الجهة:</label>
+            <input type="text" id="invCustomerInput" list="entitiesDatalist" placeholder="اختر من الاقتراحات أو اكتب اسم الجهة..." oninput="saveInvField()" autocomplete="off">
+          </div>
+
+          <div class="form-group">
+            <label>عملة الفاتورة:</label>
+            <div class="mode-switch purple" style="margin-bottom:8px;">
+              <button type="button" id="btnCurrEGP" class="active" onclick="setInvCurrency('EGP')">جنيه مصري (EGP)</button>
+              <button type="button" id="btnCurrUSD" onclick="setInvCurrency('USD')">دولار أمريكي (USD)</button>
+            </div>
+            <div id="invUsdRateWrap" style="display:none; background:#eef2ff; padding:10px 12px; border-radius:8px; border:1px solid #c7d2fe;">
+              <label for="invUsdRateInput" style="margin-bottom:4px; color:var(--accent-purple);">سعر صرف الدولار الأمريكي:</label>
+              <input type="number" id="invUsdRateInput" min="1" step="0.01" value="52" oninput="onInvUsdRateChange()">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>معامل التسعير (التكلفة ÷ النسبة):</label>
+            <div class="ratio-bar">
+              <button type="button" class="pill-btn" data-ratio="0.50" onclick="setInvDefaultRatio(0.50)">0.50</button>
+              <button type="button" class="pill-btn" data-ratio="0.70" onclick="setInvDefaultRatio(0.70)">0.70</button>
+              <button type="button" class="pill-btn ratio-active" data-ratio="0.75" onclick="setInvDefaultRatio(0.75)">0.75 (افتراضي)</button>
+              <button type="button" class="pill-btn" data-ratio="0.80" onclick="setInvDefaultRatio(0.80)">0.80</button>
+            </div>
+            <input type="number" id="invCustomRatioInput" min="0.05" max="2" step="0.01" value="0.75" placeholder="أو أدخل معامل تسعير مخصص..." oninput="onInvCustomRatioInput()">
+          </div>
+
+          <div class="routing-box">
+            <div style="font-size:13.5px; font-weight:800; color:var(--primary-blue); margin-bottom:6px;">
+              🔀 توجيه الفاتورة للاعتماد:
+            </div>
+            <label class="check-row" id="invWhCheckLabel">
+              <input type="checkbox" id="chkSendWarehouse" checked onchange="onInvRoutingChange()">
+              <span>إرسال للمخازن كطلب تسليم (لا يُخصم الرصيد إلا بعد اعتماد التسليم)</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="chkSendFinance" checked onchange="onInvRoutingChange()">
+              <span>إرسال للإدارة المالية لتسجيل الفاتورة (بسعر البيع فقط)</span>
+            </label>
+            <div id="invRoutingIndicator" class="route-status-pill"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="invNotes">ملاحظات الفاتورة (اختياري):</label>
+            <textarea id="invNotes" rows="2" placeholder="شروط التسليم أو أي ملاحظات إضافية..." oninput="saveInvField()"></textarea>
+          </div>
+
+          <button type="button" class="btn btn-purple btn-block" id="btnSubmitInvoice" onclick="submitInvoice()" style="padding:13px; font-size:15px;">
+            ✅ إصدار واعتماد الفاتورة
+          </button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">🛒 بنود الفاتورة والتسعير</h2>
+            <div class="header-actions">
+              <button type="button" class="btn btn-purple btn-sm" onclick="openSingleAddModal('INV')">➕ إضافة كود</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="openBulkAddModal('INV')">📥 إضافة مجموعة أكواد</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="clearInvoiceCart()">🗑️ تفريغ السلة</button>
+            </div>
+          </div>
+
+          <div class="autocomplete-wrap">
+            <label for="invItemSearch">البحث عن منتج وإضافته (يدعم قارئ الباركود):</label>
+            <input type="text" id="invItemSearch" placeholder="ابحث بكود المنتج، كود المنتج القديم، أو الوصف..." oninput="searchInvoiceItems()" onkeydown="handleInvItemSearchKey(event)" autocomplete="off">
+            <div class="autocomplete-list" id="invAcList"></div>
+          </div>
+
+          <div class="selected-item-box" id="invSelectedBox" style="border-color:var(--accent-purple);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <strong style="color:var(--primary-blue);" id="invSelCode"></strong>
+                <span style="color:var(--text-muted); font-size:12.5px;" id="invSelOldCode"></span>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <span class="qty-badge qty-adj" id="invSelCostBadge"></span>
+                <span class="qty-badge qty-ok" id="invSelAvail"></span>
+              </div>
+            </div>
+            <div style="font-size:13px; margin-top:6px; color:var(--text-main);" id="invSelDesc"></div>
+            <div class="selected-item-row">
+              <div style="flex:1; min-width:110px;">
+                <label style="margin-bottom:4px;">الكمية:</label>
+                <input type="number" id="invSelQty" min="1" step="any" value="1" onkeydown="if(event.key==='Enter'){ event.preventDefault(); addItemToInvoiceCart(); }">
+              </div>
+              <div style="flex:1; min-width:130px;">
+                <label style="margin-bottom:4px;">التكلفة المعتمدة (EGP):</label>
+                <input type="number" id="invSelCostInput" min="0" step="any" placeholder="التكلفة..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); addItemToInvoiceCart(); }">
+              </div>
+              <button type="button" class="btn btn-purple" onclick="addItemToInvoiceCart()">➕ إضافة للفاتورة</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>كود المنتج</th>
+                  <th>الوصف</th>
+                  <th style="text-align:center;">المتاح</th>
+                  <th style="text-align:center;">الكمية</th>
+                  <th style="text-align:center;">التكلفة (EGP)</th>
+                  <th style="text-align:center;">النسبة</th>
+                  <th style="text-align:center;" id="thInvPriceHeader">سعر البيع (EGP)</th>
+                  <th style="text-align:center;">الإجمالي</th>
+                  <th style="text-align:center;">حذف</th>
+                </tr>
+              </thead>
+              <tbody id="invCartBody"></tbody>
+            </table>
+          </div>
+
+          <div class="invoice-totals-box">
+            <div class="inv-total-item">
+              <div class="inv-total-label">عدد الأصناف / القطع</div>
+              <div class="inv-total-val" id="invSumItemsCount" style="direction:rtl; font-size:16px;">0 صنف / 0 قطعة</div>
+            </div>
+            <div class="inv-total-item cost-card">
+              <div class="inv-total-label">إجمالي التكلفة (EGP)</div>
+              <div class="inv-total-val" id="invSumCost" style="color:#9a3412;">0.00 EGP</div>
+            </div>
+            <div class="inv-total-item highlight">
+              <div class="inv-total-label">إجمالي سعر البيع النهائي</div>
+              <div class="inv-total-val" id="invSumFinal">0.00 EGP</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-invoices" class="tab-panel" style="display:none;">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">📑 سجل الفواتير ومتابعة التسليم والتسجيل المالي</h2>
+          <div class="header-actions">
+            <span id="invListSummaryText" style="font-size:13px; color:var(--text-muted); font-weight:700;"></span>
+            <button type="button" class="btn btn-excel btn-sm" onclick="exportAllInvoicesSummaryExcel()">📊 تصدير سجل الفواتير Excel</button>
+          </div>
+        </div>
+
+        <div class="top-search-bar">
+          <span class="top-search-icon">🔍</span>
+          <input type="text" class="top-search-input" id="invListSearch" placeholder="ابحث برقم الفاتورة، رقم إذن التسليم، اسم العميل، كود المنتج، أو الوصف..." oninput="renderInvoicesList()">
+        </div>
+
+        <div class="filters-grid">
+          <div class="form-group">
+            <label for="invListType">تصنيف الفاتورة:</label>
+            <select id="invListType" onchange="renderInvoicesList()">
+              <option value="">الكل</option>
+              <option value="محلي">محلي (LOC)</option>
+              <option value="ضريبي">ضريبي (TAX)</option>
+              <option value="تصدير">تصدير (EXP)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="invListCurrency">العملة:</label>
+            <select id="invListCurrency" onchange="renderInvoicesList()">
+              <option value="">الكل</option>
+              <option value="EGP">جنيه مصري (EGP)</option>
+              <option value="USD">دولار أمريكي (USD)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="invListWhStatus">موقف المخازن:</label>
+            <select id="invListWhStatus" onchange="renderInvoicesList()">
+              <option value="">الكل</option>
+              <option value="بانتظار التسليم من المخازن">بانتظار التسليم من المخازن</option>
+              <option value="تم التسليم من المخازن">تم التسليم من المخازن</option>
+              <option value="تم رفض التسليم">تم رفض التسليم</option>
+              <option value="غير موجه">غير موجه</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="invListFinStatus">موقف الإدارة المالية:</label>
+            <select id="invListFinStatus" onchange="renderInvoicesList()">
+              <option value="">الكل</option>
+              <option value="بانتظار تسجيل الفاتورة">بانتظار تسجيل الفاتورة</option>
+              <option value="تم تسجيل الفاتورة">تم تسجيل الفاتورة</option>
+              <option value="تم رفض الفاتورة">تم رفض الفاتورة</option>
+              <option value="غير موجه">غير موجه</option>
+            </select>
+          </div>
+          <div class="form-group" id="invListDivWrap" style="display:none;">
+            <label for="invListDiv">القسم:</label>
+            <select id="invListDiv" onchange="renderInvoicesList()">
+              <option value="">الكل</option>
+              <option value="Nefertity">المفروشات (Nefertity)</option>
+              <option value="MEi">الملابس (MEi)</option>
+              <option value="مشترك">مشترك</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="invListDateFrom">من تاريخ:</label>
+            <input type="date" id="invListDateFrom" onchange="renderInvoicesList()">
+          </div>
+          <div class="form-group">
+            <label for="invListDateTo">إلى تاريخ:</label>
+            <input type="date" id="invListDateTo" onchange="renderInvoicesList()">
+          </div>
+          <div class="form-group" style="display:flex; align-items:flex-end;">
+            <button type="button" class="btn btn-outline btn-block" onclick="resetInvoicesListFilters()">🔄 مسح الفلاتر</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>رقم الفاتورة</th>
+                <th style="text-align:center;">القسم</th>
+                <th>التاريخ والوقت</th>
+                <th>العميل / الجهة</th>
+                <th style="text-align:center;">إجمالي سعر البيع النهائي</th>
+                <th>موقف المخازن</th>
+                <th>موقف الإدارة المالية</th>
+                <th style="text-align:center;">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="invoicesListBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-sales-prq" class="tab-panel" style="display:none;">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title" style="color:var(--accent-prq);">🏷️ سجل طلبات الأسعار الواردة من الإدارة المالية</h2>
+          <span id="salesPrqSummaryText" style="font-size:13px; color:var(--text-muted); font-weight:700;"></span>
+        </div>
+
+        <div class="top-search-bar">
+          <span class="top-search-icon">🔍</span>
+          <input type="text" class="top-search-input" id="salesPrqSearch" placeholder="ابحث برقم الطلب (PRQ)، اسم الجهة، مقدم الطلب، كود المنتج، أو الوصف..." oninput="renderSalesPriceRequests()">
+        </div>
+
+        <div class="filters-grid">
+          <div class="form-group">
+            <label for="salesPrqStatusFilter">حالة التسعير:</label>
+            <select id="salesPrqStatusFilter" onchange="renderSalesPriceRequests()">
+              <option value="pending" selected>بانتظار التسعير</option>
+              <option value="priced">تم التسعير</option>
+              <option value="rejected">تم رفض الطلب</option>
+              <option value="all">جميع الطلبات</option>
+            </select>
+          </div>
+          <div class="form-group" id="salesPrqDivWrap" style="display:none;">
+            <label for="salesPrqDivFilter">القسم:</label>
+            <select id="salesPrqDivFilter" onchange="renderSalesPriceRequests()">
+              <option value="">الكل</option>
+              <option value="Nefertity">المفروشات (Nefertity)</option>
+              <option value="MEi">الملابس (MEi)</option>
+              <option value="مشترك">مشترك</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>رقم الطلب</th>
+                <th style="text-align:center;">القسم</th>
+                <th>التاريخ والوقت</th>
+                <th>الجهة / العميل</th>
+                <th>مقدم الطلب</th>
+                <th style="text-align:center;">الأصناف / القطع</th>
+                <th style="text-align:center;">العملة / الإجمالي</th>
+                <th style="text-align:center;">حالة الطلب</th>
+                <th style="text-align:center;">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="salesPrqBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-sales-reqs" class="tab-panel" style="display:none;">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title" style="color:var(--accent-amber);">📨 طلبات إصدار الفواتير الواردة من إدارة المخازن</h2>
+          <span id="salesReqsSummaryText" style="font-size:13px; color:var(--text-muted); font-weight:700;"></span>
+        </div>
+
+        <div class="top-search-bar">
+          <span class="top-search-icon">🔍</span>
+          <input type="text" class="top-search-input" id="salesReqsSearch" placeholder="ابحث برقم إذن التسليم، الجهة، مسؤول المخازن، كود المنتج، أو الوصف..." oninput="renderSalesBillingRequests()">
+        </div>
+
+        <div class="filters-grid">
+          <div class="form-group">
+            <label for="salesReqsFilterStatus">حالة طلب الفوترة:</label>
+            <select id="salesReqsFilterStatus" onchange="renderSalesBillingRequests()">
+              <option value="pending" selected>بانتظار إصدار الفاتورة</option>
+              <option value="invoiced">تم إصدار الفاتورة</option>
+              <option value="all">جميع الطلبات</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>رقم إذن التسليم</th>
+                <th style="text-align:center;">القسم</th>
+                <th>التاريخ والوقت</th>
+                <th>الجهة / العميل</th>
+                <th>مسؤول المخازن</th>
+                <th style="text-align:center;">الأصناف / القطع</th>
+                <th style="text-align:center;">إشعار الإدارة المالية</th>
+                <th style="text-align:center;">حالة الطلب</th>
+                <th style="text-align:center;">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="salesReqsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-finance" class="tab-panel" style="display:none;">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title" style="color:var(--accent-teal);">💼 بوابة الإدارة المالية — مراجعة وتسجيل الفواتير</h2>
+          <div class="header-actions">
+            <span id="finSummaryText" style="font-size:13px; color:var(--text-muted); font-weight:700;"></span>
+            <button type="button" class="btn btn-excel btn-sm" onclick="exportFinanceInvoicesExcel()">📊 تصدير سجل الإدارة المالية Excel</button>
+          </div>
+        </div>
+
+        <div class="top-search-bar">
+          <span class="top-search-icon">🔍</span>
+          <input type="text" class="top-search-input" id="finSearch" placeholder="ابحث برقم الفاتورة، رقم إذن التسليم، العميل، كود المنتج، أو الملاحظات..." oninput="renderFinancePortal()">
+        </div>
+
+        <div class="filters-grid">
+          <div class="form-group">
+            <label for="finInvTypeFilter">تصنيف الفاتورة:</label>
+            <select id="finInvTypeFilter" onchange="renderFinancePortal()">
+              <option value="">الكل</option>
+              <option value="محلي">محلي (LOC)</option>
+              <option value="ضريبي">ضريبي (TAX)</option>
+              <option value="تصدير">تصدير (EXP)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="finCurrency">العملة:</label>
+            <select id="finCurrency" onchange="renderFinancePortal()">
+              <option value="">الكل</option>
+              <option value="EGP">جنيه مصري (EGP)</option>
+              <option value="USD">دولار أمريكي (USD)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="finStatusFilter">موقف الإدارة المالية:</label>
+            <select id="finStatusFilter" onchange="renderFinancePortal()">
+              <option value="">الكل</option>
+              <option value="بانتظار تسجيل الفاتورة">بانتظار تسجيل الفاتورة</option>
+              <option value="تم تسجيل الفاتورة">تم تسجيل الفاتورة</option>
+              <option value="تم رفض الفاتورة">تم رفض الفاتورة</option>
+              <option value="ملغاة">ملغاة</option>
+            </select>
+          </div>
+          <div class="form-group" id="finDivWrap" style="display:none;">
+            <label for="finDivFilter">القسم:</label>
+            <select id="finDivFilter" onchange="renderFinancePortal()">
+              <option value="">الكل</option>
+              <option value="Nefertity">المفروشات (Nefertity)</option>
+              <option value="MEi">الملابس (MEi)</option>
+              <option value="مشترك">مشترك</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="finDateFrom">من تاريخ:</label>
+            <input type="date" id="finDateFrom" onchange="renderFinancePortal()">
+          </div>
+          <div class="form-group">
+            <label for="finDateTo">إلى تاريخ:</label>
+            <input type="date" id="finDateTo" onchange="renderFinancePortal()">
+          </div>
+          <div class="form-group" style="display:flex; align-items:flex-end;">
+            <button type="button" class="btn btn-outline btn-block" onclick="resetFinanceFilters()">🔄 مسح الفلاتر</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>رقم الفاتورة</th>
+                <th style="text-align:center;">القسم</th>
+                <th>التاريخ والوقت</th>
+                <th>العميل / الجهة</th>
+                <th>مُصدر الفاتورة</th>
+                <th style="text-align:center;">قيمة الفاتورة</th>
+                <th>موقف المخازن</th>
+                <th>موقف الإدارة المالية</th>
+                <th style="text-align:center;">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="financeInvoicesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="finBillingNoticesCard" style="display:none;">
+        <div class="card-header">
+          <h2 class="card-title" style="color:var(--accent-amber);">🔔 أذونات تسليم مخزنية مُبلّغ عنها للإدارة المالية (بانتظار إصدار الفاتورة من المبيعات)</h2>
+        </div>
+        <div class="table-wrap">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>رقم إذن التسليم</th>
+                <th style="text-align:center;">القسم</th>
+                <th>التاريخ والوقت</th>
+                <th>الجهة / العميل</th>
+                <th>مسؤول المخازن</th>
+                <th style="text-align:center;">الأصناف / القطع</th>
+                <th style="text-align:center;">الحالة</th>
+                <th style="text-align:center;">السجل</th>
+              </tr>
+            </thead>
+            <tbody id="finBillingNoticesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-price-reqs" class="tab-panel" style="display:none;">
+      <div class="prq-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title" style="color:var(--accent-prq);">🏷️ إنشاء طلب أسعار جديد</h2>
+            <span class="draft-badge">مسودة محفوظة تلقائياً</span>
+          </div>
+
+          <div id="prqCreateAlert" class="alert-box alert-error"></div>
+
+          <div class="form-group">
+            <label>مقدم الطلب (الإدارة المالية):</label>
+            <input type="text" id="prqRequesterDisplay" disabled style="font-weight:700; color:var(--primary-blue);">
+          </div>
+
+          <div class="form-group">
+            <label for="prqCustomerInput">اسم الجهة / العميل (إلزامي):</label>
+            <input type="text" id="prqCustomerInput" list="entitiesDatalist" placeholder="اختر من الاقتراحات أو اكتب اسم الجهة..." oninput="savePrqField()" autocomplete="off">
+          </div>
+
+          <div class="form-group">
+            <label>العملة المطلوبة لبيان الأسعار:</label>
+            <div class="mode-switch teal" style="margin-bottom:0;">
+              <button type="button" id="btnPrqCurrEGP" class="active" onclick="setPrqCurrency('EGP')">جنيه مصري (EGP)</button>
+              <button type="button" id="btnPrqCurrUSD" onclick="setPrqCurrency('USD')">دولار أمريكي (USD)</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="prqNotes">ملاحظات وتفاصيل إضافية للمبيعات (اختياري):</label>
+            <textarea id="prqNotes" rows="3" placeholder="مثال: مطلوب تسعير عاجل لشحنة التصدير أو عرض سعر لعميل جملة..." oninput="savePrqField()"></textarea>
+          </div>
+
+          <button type="button" class="btn btn-teal btn-block" id="btnSubmitPrq" onclick="submitPriceRequest()" style="padding:13px; font-size:15px;">
+            📤 إرسال طلب الأسعار لقسم المبيعات
+          </button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">🛒 أصناف طلب الأسعار</h2>
+            <div class="header-actions">
+              <button type="button" class="btn btn-teal btn-sm" onclick="openSingleAddModal('PRQ')">➕ إضافة كود</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="openBulkAddModal('PRQ')">📥 إضافة مجموعة أكواد</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="clearPrqCart()">🗑️ تفريغ القائمة</button>
+            </div>
+          </div>
+
+          <div class="autocomplete-wrap">
+            <label for="prqItemSearch">البحث وإضافة صنف (بكود المنتج، كود المنتج القديم، أو أي كلمة من الوصف):</label>
+            <input type="text" id="prqItemSearch" placeholder="اكتب كود المنتج الجديد أو القديم أو كلمة من الوصف..." oninput="searchPrqItems()" onkeydown="handlePrqSearchKey(event)" autocomplete="off">
+            <div class="autocomplete-list" id="prqAcList"></div>
+          </div>
+
+          <div class="selected-item-box" id="prqSelectedBox" style="border-color:var(--accent-teal);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <strong style="color:var(--primary-blue);" id="prqSelCode"></strong>
+                <span style="color:var(--text-muted); font-size:12.5px;" id="prqSelOldCode"></span>
+              </div>
+              <div id="prqSelDivBadge"></div>
+            </div>
+            <div style="font-size:13px; margin-top:6px; color:var(--text-main);" id="prqSelDesc"></div>
+            <div class="selected-item-row">
+              <div style="flex:1; min-width:130px;">
+                <label style="margin-bottom:4px;">الكمية المطلوبة (افتراضي 1):</label>
+                <input type="number" id="prqSelQty" min="1" step="any" value="1" onkeydown="if(event.key==='Enter'){ event.preventDefault(); addItemToPrqCart(); }">
+              </div>
+              <button type="button" class="btn btn-teal" onclick="addItemToPrqCart()">➕ إضافة لطلب الأسعار</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>كود المنتج</th>
+                  <th>كود المنتج القديم</th>
+                  <th style="text-align:center;">القسم</th>
+                  <th>الوصف</th>
+                  <th style="text-align:center;">الكمية</th>
+                  <th style="text-align:center;">حذف</th>
+                </tr>
+              </thead>
+              <tbody id="prqCartBody"></tbody>
+            </table>
+          </div>
+
+          <div class="cart-summary">
+            <div>عدد الأصناف المطلوبة: <strong id="prqTotalLines">0</strong></div>
+            <div>إجمالي القطع: <strong id="prqTotalQty" style="color:var(--accent-teal); font-size:16px;">0</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title" style="color:var(--primary-blue);">📑 سجل طلبات الأسعار والبيانات المسعّرة من المبيعات</h2>
+          <span id="prqListSummaryText" style="font-size:13px; color:var(--text-muted); font-weight:700;"></span>
+        </div>
+
+        <div class="top-search-bar">
+          <span class="top-search-icon">🔍</span>
+          <input type="text" class="top-search-input" id="prqListSearch" placeholder="ابحث برقم الطلب (PRQ)، اسم الجهة، المسعّر، كود المنتج، أو الوصف..." oninput="renderPriceRequestsList()">
+        </div>
+
+        <div class="filters-grid">
+          <div class="form-group">
+            <label for="prqListStatusFilter">حالة الطلب:</label>
+            <select id="prqListStatusFilter" onchange="renderPriceRequestsList()">
+              <option value="">الكل</option>
+              <option value="بانتظار التسعير">بانتظار التسعير</option>
+              <option value="تم التسعير">تم التسعير (جاهز للتحميل)</option>
+              <option value="تم رفض الطلب">تم رفض الطلب</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="prqListCurrFilter">العملة:</label>
+            <select id="prqListCurrFilter" onchange="renderPriceRequestsList()">
+              <option value="">الكل</option>
+              <option value="EGP">جنيه مصري (EGP)</option>
+              <option value="USD">دولار أمريكي (USD)</option>
+            </select>
+          </div>
+          <div class="form-group" id="prqListDivWrap" style="display:none;">
+            <label for="prqListDivFilter">القسم:</label>
+            <select id="prqListDivFilter" onchange="renderPriceRequestsList()">
+              <option value="">الكل</option>
+              <option value="Nefertity">المفروشات (Nefertity)</option>
+              <option value="MEi">الملابس (MEi)</option>
+              <option value="مشترك">مشترك</option>
+            </select>
+          </div>
+          <div class="form-group" style="display:flex; align-items:flex-end;">
+            <button type="button" class="btn btn-outline btn-block" onclick="resetPriceRequestsFilters()">🔄 مسح الفلاتر</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>رقم الطلب</th>
+                <th style="text-align:center;">القسم</th>
+                <th>التاريخ والوقت</th>
+                <th>الجهة / العميل</th>
+                <th style="text-align:center;">الأصناف / القطع</th>
+                <th style="text-align:center;">إجمالي بيان الأسعار</th>
+                <th>الحالة والمسعّر</th>
+                <th style="text-align:center;">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="prqListBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-wh-orders" class="tab-panel" style="display:none;">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title" style="color:var(--primary-red);">🔔 أذونات التسليم الواردة من إدارة المبيعات</h2>
+          <span id="whOrdersSummaryText" style="font-size:13px; color:var(--text-muted); font-weight:700;"></span>
+        </div>
+
+        <div class="top-search-bar">
+          <span class="top-search-icon">🔍</span>
+          <input type="text" class="top-search-input" id="whOrdersSearch" placeholder="ابحث برقم إذن التسليم، رقم الفاتورة، الجهة، كود المنتج، أو الوصف..." oninput="renderWarehouseOrders()">
+        </div>
+
+        <div class="filters-grid">
+          <div class="form-group">
+            <label for="whOrdersFilterStatus">حالة التسليم بالمخازن:</label>
+            <select id="whOrdersFilterStatus" onchange="renderWarehouseOrders()">
+              <option value="pending" selected>بانتظار التسليم من المخازن</option>
+              <option value="approved">تم التسليم من المخازن</option>
+              <option value="rejected">تم رفض التسليم</option>
+              <option value="all">جميع الطلبات</option>
+            </select>
+          </div>
+          <div class="form-group" id="whOrdersDivWrap" style="display:none;">
+            <label for="whOrdersFilterDiv">القسم:</label>
+            <select id="whOrdersFilterDiv" onchange="renderWarehouseOrders()">
+              <option value="">الكل</option>
+              <option value="Nefertity">المفروشات (Nefertity)</option>
+              <option value="MEi">الملابس (MEi)</option>
+              <option value="مشترك">مشترك</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>رقم إذن التسليم</th>
+                <th>مرجع الفاتورة</th>
+                <th style="text-align:center;">القسم</th>
+                <th>التاريخ والوقت</th>
+                <th>الجهة / العميل</th>
+                <th style="text-align:center;">الأصناف / القطع</th>
+                <th>موقف المخازن</th>
+                <th>موقف الإدارة المالية</th>
+                <th style="text-align:center;">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="whOrdersBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-out" class="tab-panel" style="display:none;">
+      <div class="permit-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title" style="color:var(--primary-red);">📤 بيانات إذن التسليم المخزني</h2>
+            <span class="draft-badge">مسودة محفوظة تلقائياً</span>
+          </div>
+
+          <div id="outAlert" class="alert-box alert-error"></div>
+
+          <div class="form-group">
+            <label>مسؤول المخازن:</label>
+            <input type="text" id="outStaffDisplay" disabled style="font-weight:700; color:var(--primary-blue);">
+          </div>
+
+          <div class="form-group">
+            <label for="outEntityInput">اسم الجهة المستلمة:</label>
+            <input type="text" id="outEntityInput" list="entitiesDatalist" placeholder="اختر من الاقتراحات أو اكتب جهة جديدة..." oninput="saveCartField('OUT')" autocomplete="off">
+          </div>
+
+          <div class="routing-box">
+            <div style="font-size:13.5px; font-weight:800; color:var(--primary-blue); margin-bottom:6px;">
+              🔀 إشعار الأقسام الأخرى (اختياري):
+            </div>
+            <label class="check-row">
+              <input type="checkbox" id="chkOutSendSales" onchange="onOutRoutingChange()">
+              <span>إرسال للمبيعات لطلب إصدار فاتورة بيع</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="chkOutSendFinance" onchange="onOutRoutingChange()">
+              <span>إرسال للإدارة المالية لمتابعة تسجيل الفاتورة</span>
+            </label>
+            <div id="outRoutingIndicator" class="route-status-pill" style="display:none;"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="outNotes">ملاحظات / رقم مرجعي (اختياري):</label>
+            <textarea id="outNotes" rows="3" placeholder="مثال: رقم أمر الشغل أو اسم المستلم..." oninput="saveCartField('OUT')"></textarea>
+          </div>
+
+          <button type="button" class="btn btn-danger btn-block" id="btnSubmitOut" onclick="submitPermit('OUT')" style="padding:13px; font-size:15px;">
+            ✅ اعتماد إذن التسليم وتحديث المخزون
+          </button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">🛒 أصناف إذن التسليم</h2>
+            <div class="header-actions">
+              <button type="button" class="btn btn-danger btn-sm" onclick="openSingleAddModal('OUT')">➕ إضافة كود</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="openBulkAddModal('OUT')">📥 إضافة مجموعة أكواد</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="clearCart('OUT')">🗑️ تفريغ السلة</button>
+            </div>
+          </div>
+
+          <div class="autocomplete-wrap">
+            <label for="outItemSearch">البحث عن منتج وإضافته (يدعم قارئ الباركود):</label>
+            <input type="text" id="outItemSearch" placeholder="ابحث بكود المنتج، كود المنتج القديم، أو الوصف..." oninput="searchPermitItems('OUT')" onkeydown="handlePermitSearchKey(event, 'OUT')" autocomplete="off">
+            <div class="autocomplete-list" id="outAcList"></div>
+          </div>
+
+          <div class="selected-item-box" id="outSelectedBox">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <strong style="color:var(--primary-blue);" id="outSelCode"></strong>
+                <span style="color:var(--text-muted); font-size:12.5px;" id="outSelOldCode"></span>
+              </div>
+              <span class="qty-badge qty-ok" id="outSelAvail"></span>
+            </div>
+            <div style="font-size:13px; margin-top:6px; color:var(--text-main);" id="outSelDesc"></div>
+            <div class="selected-item-row">
+              <div style="flex:1; min-width:130px;">
+                <label style="margin-bottom:4px;">الكمية المطلوب تسليمها:</label>
+                <input type="number" id="outSelQty" min="1" step="any" placeholder="أدخل الكمية..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); addItemToCart('OUT'); }">
+              </div>
+              <button type="button" class="btn btn-danger" onclick="addItemToCart('OUT')">➕ إضافة للسلة</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>كود المنتج</th>
+                  <th>الوصف</th>
+                  <th style="text-align:center;">المتاح</th>
+                  <th style="text-align:center;">الكمية المُسلّمة</th>
+                  <th style="text-align:center;">حذف</th>
+                </tr>
+              </thead>
+              <tbody id="outCartBody"></tbody>
+            </table>
+          </div>
+
+          <div class="cart-summary">
+            <div>عدد الأصناف: <strong id="outTotalLines">0</strong></div>
+            <div>إجمالي القطع المُسلّمة: <strong id="outTotalQty" style="color:var(--primary-red); font-size:16px;">0</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-in" class="tab-panel" style="display:none;">
+      <div class="permit-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title" style="color:var(--success);">📥 بيانات الإضافة / المرتجع</h2>
+            <span class="draft-badge">مسودة محفوظة تلقائياً</span>
+          </div>
+
+          <div class="mode-switch green">
+            <button type="button" id="btnModeIn" class="active" onclick="setInMode('IN')">📥 إضافة (توريد / إنتاج)</button>
+            <button type="button" id="btnModeRet" onclick="setInMode('RET')">↩️ مرتجع من جهة</button>
+          </div>
+
+          <div id="inAlert" class="alert-box alert-error"></div>
+
+          <div class="form-group">
+            <label>مسؤول المخازن:</label>
+            <input type="text" id="inStaffDisplay" disabled style="font-weight:700; color:var(--primary-blue);">
+          </div>
+
+          <div class="form-group">
+            <label for="inEntityInput" id="inEntityLabel">جهة التوريد / مصدر الإضافة:</label>
+            <input type="text" id="inEntityInput" list="entitiesDatalist" placeholder="اختر من الاقتراحات أو اكتب جهة جديدة..." oninput="saveCartField('IN')" autocomplete="off">
+          </div>
+
+          <div class="form-group" id="inRefPermitGroup" style="display:none;">
+            <label for="inRefPermit">رقم إذن التسليم الأصلي (اختياري للمرتجع):</label>
+            <input type="text" id="inRefPermit" placeholder="مثال: DEL-LOC-2026-12-28-1" style="direction:ltr; text-align:right;" oninput="saveCartField('IN')">
+          </div>
+
+          <div class="form-group">
+            <label for="inNotes">ملاحظات (اختياري):</label>
+            <textarea id="inNotes" rows="3" placeholder="مثال: تشغيلة إنتاج جديدة أو سبب المرتجع..." oninput="saveCartField('IN')"></textarea>
+          </div>
+
+          <button type="button" class="btn btn-success btn-block" id="btnSubmitIn" onclick="submitPermit('IN')" style="padding:13px; font-size:15px;">
+            ✅ اعتماد الإضافة وتحديث المخزون
+          </button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">🛒 أصناف الإضافة / المرتجع</h2>
+            <div class="header-actions">
+              <button type="button" class="btn btn-success btn-sm" onclick="openSingleAddModal('IN')">➕ إضافة كود</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="openBulkAddModal('IN')">📥 إضافة مجموعة أكواد</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="clearCart('IN')">🗑️ تفريغ السلة</button>
+            </div>
+          </div>
+
+          <div class="autocomplete-wrap">
+            <label for="inItemSearch">البحث عن منتج وإضافته (يدعم قارئ الباركود):</label>
+            <input type="text" id="inItemSearch" placeholder="ابحث بكود المنتج، كود المنتج القديم، أو الوصف..." oninput="searchPermitItems('IN')" onkeydown="handlePermitSearchKey(event, 'IN')" autocomplete="off">
+            <div class="autocomplete-list" id="inAcList"></div>
+          </div>
+
+          <div class="selected-item-box" id="inSelectedBox" style="border-color:var(--success);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <strong style="color:var(--primary-blue);" id="inSelCode"></strong>
+                <span style="color:var(--text-muted); font-size:12.5px;" id="inSelOldCode"></span>
+              </div>
+              <span class="qty-badge qty-ok" id="inSelAvail"></span>
+            </div>
+            <div style="font-size:13px; margin-top:6px; color:var(--text-main);" id="inSelDesc"></div>
+            <div class="selected-item-row">
+              <div style="flex:1; min-width:130px;">
+                <label style="margin-bottom:4px;">الكمية المراد إضافتها:</label>
+                <input type="number" id="inSelQty" min="1" step="any" placeholder="أدخل الكمية..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); addItemToCart('IN'); }">
+              </div>
+              <button type="button" class="btn btn-success" onclick="addItemToCart('IN')">➕ إضافة للسلة</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>كود المنتج</th>
+                  <th>الوصف</th>
+                  <th style="text-align:center;">الرصيد الحالي</th>
+                  <th style="text-align:center;">الكمية المضافة</th>
+                  <th style="text-align:center;">حذف</th>
+                </tr>
+              </thead>
+              <tbody id="inCartBody"></tbody>
+            </table>
+          </div>
+
+          <div class="cart-summary">
+            <div>عدد الأصناف: <strong id="inTotalLines">0</strong></div>
+            <div>إجمالي القطع المضافة: <strong id="inTotalQty" style="color:var(--success); font-size:16px;">0</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-archive" class="tab-panel" style="display:none;">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">📋 أرشيف الأذونات وسجل حركات المخزون</h2>
+          <div class="header-actions">
+            <div class="mode-switch inline-switch">
+              <button type="button" id="btnArchModePermits" class="active" onclick="setArchiveViewMode('permits')">📄 مجمّع بالأذونات</button>
+              <button type="button" id="btnArchModeLines" onclick="setArchiveViewMode('lines')">📋 مفصّل بالأصناف</button>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btnOpenStockAdjArch" style="display:none;" onclick="openStockAdjModal('')">⚖️ تسوية جردية</button>
+            <button type="button" class="btn btn-excel btn-sm" onclick="exportLogsExcel()">📊 تصدير السجل Excel</button>
+          </div>
+        </div>
+
+        <div class="top-search-bar">
+          <span class="top-search-icon">🔍</span>
+          <input type="text" class="top-search-input" id="archSearch" placeholder="ابحث برقم الإذن، كود المنتج، كود المنتج القديم، الوصف، أو الجهة..." oninput="onArchiveFilterChange()">
+        </div>
+
+        <div class="filters-grid">
+          <div class="form-group">
+            <label for="archType">نوع الحركة:</label>
+            <select id="archType" onchange="onArchiveFilterChange()">
+              <option value="">الكل</option>
+              <option value="إذن تسليم">إذن تسليم</option>
+              <option value="إذن إضافة">إذن إضافة (توريد)</option>
+              <option value="إذن مرتجع">إذن مرتجع</option>
+              <option value="تسوية جردية">تسوية جردية</option>
+              <option value="عكس إذن">عكس إذن</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="archEntity">الجهة:</label>
+            <select id="archEntity" onchange="onArchiveFilterChange()"><option value="">كل الجهات</option></select>
+          </div>
+          <div class="form-group">
+            <label for="archStaff">المسؤول:</label>
+            <select id="archStaff" onchange="onArchiveFilterChange()"><option value="">كل المسؤولين</option></select>
+          </div>
+          <div class="form-group">
+            <label for="archStatus">الحالة:</label>
+            <select id="archStatus" onchange="onArchiveFilterChange()">
+              <option value="">الكل</option>
+              <option value="معتمد">معتمد</option>
+              <option value="تم عكسه">تم عكسه</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="archDateFrom">من تاريخ:</label>
+            <input type="date" id="archDateFrom" onchange="onArchiveFilterChange()">
+          </div>
+          <div class="form-group">
+            <label for="archDateTo">إلى تاريخ:</label>
+            <input type="date" id="archDateTo" onchange="onArchiveFilterChange()">
+          </div>
+          <div class="form-group" style="display:flex; align-items:flex-end;">
+            <button type="button" class="btn btn-outline btn-block" onclick="resetArchiveFilters()">🔄 مسح الفلاتر</button>
+          </div>
+        </div>
+
+        <div style="margin-bottom:12px; font-size:13px; color:var(--text-muted); font-weight:700; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+          <span id="archSummaryText">إجمالي السجلات: 0</span>
+          <span id="archNetSummary"></span>
+        </div>
+
+        <div class="table-wrap" id="archPermitsTableWrap">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>رقم الإذن</th>
+                <th>النوع</th>
+                <th style="text-align:center;">القسم</th>
+                <th>التاريخ والوقت</th>
+                <th>الجهة / السبب</th>
+                <th>المسؤول</th>
+                <th style="text-align:center;">الأصناف / القطع</th>
+                <th style="text-align:center;">الحالة</th>
+                <th style="text-align:center;">إجراءات</th>
+              </tr>
+            </thead>
+            <tbody id="archPermitsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap" id="archLinesTableWrap" style="display:none;">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>رقم الإذن</th>
+                <th>النوع</th>
+                <th>التاريخ والوقت</th>
+                <th>كود المنتج</th>
+                <th>الوصف</th>
+                <th style="text-align:center;">قبل</th>
+                <th style="text-align:center;">الحركة</th>
+                <th style="text-align:center;">بعد</th>
+                <th>الجهة</th>
+                <th>المسؤول</th>
+                <th style="text-align:center;">الحالة</th>
+              </tr>
+            </thead>
+            <tbody id="archLinesBody"></tbody>
+          </table>
+        </div>
+
+        <div class="pagination">
+          <div id="archPageInfo">صفحة 1 من 1</div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-outline btn-sm" id="btnArchPrev" onclick="changeArchPage(-1)">السابق</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnArchNext" onclick="changeArchPage(1)">التالي</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-analytics" class="tab-panel" style="display:none;">
+      <div class="card" style="padding:16px 22px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+          <h2 class="card-title">📊 لوحة تحليلات حركة المخزون والأصناف الراكدة</h2>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <label for="analyticsDaysSelect" style="margin:0;">الفترة الزمنية:</label>
+            <select id="analyticsDaysSelect" style="width:auto; min-width:150px;" onchange="renderAnalytics()">
+              <option value="7">آخر 7 أيام</option>
+              <option value="15">آخر 15 يوماً</option>
+              <option value="30" selected>آخر 30 يوماً</option>
+              <option value="90">آخر 90 يوماً</option>
+              <option value="365">آخر سنة</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="chart-card">
+          <div class="card-header" style="margin-bottom:12px;"><h3 class="card-title">📈 الوارد مقابل المُسلّم يومياً</h3></div>
+          <div class="chart-container"><canvas id="chartInVsOut"></canvas><div class="empty-chart-msg" id="emptyInVsOut">لا توجد حركات خلال الفترة المحددة</div></div>
+        </div>
+        <div class="chart-card">
+          <div class="card-header" style="margin-bottom:12px;"><h3 class="card-title">🔥 أكثر 10 أصناف تسليماً</h3></div>
+          <div class="chart-container"><canvas id="chartTopItems"></canvas><div class="empty-chart-msg" id="emptyTopItems">لا توجد عمليات تسليم خلال الفترة المحددة</div></div>
+        </div>
+        <div class="chart-card">
+          <div class="card-header" style="margin-bottom:12px;"><h3 class="card-title">🏢 توزيع التسليمات حسب الجهات</h3></div>
+          <div class="chart-container"><canvas id="chartEntities"></canvas><div class="empty-chart-msg" id="emptyEntities">لا توجد عمليات تسليم خلال الفترة المحددة</div></div>
+        </div>
+        <div class="chart-card">
+          <div class="card-header" style="margin-bottom:12px;"><h3 class="card-title">👤 حجم الحركات حسب المسؤول</h3></div>
+          <div class="chart-container"><canvas id="chartStaff"></canvas><div class="empty-chart-msg" id="emptyStaff">لا توجد حركات خلال الفترة المحددة</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">🧊 تقرير الأصناف الراكدة (متوفرة بالمخزون ولم يُسلّم منها)</h2>
+          <div class="header-actions">
+            <label for="stagnantDaysInput" style="margin:0; font-size:13px;">مدة الركود (أيام):</label>
+            <input type="number" id="stagnantDaysInput" min="1" value="30" style="width:80px; padding:6px 10px; text-align:center; font-weight:700;" onchange="renderStagnantReport()">
+            <button type="button" class="btn btn-excel btn-sm" onclick="exportStagnantExcel()">📊 تصدير الراكد Excel</button>
+          </div>
+        </div>
+        <div style="margin-bottom:12px; font-size:13.5px; color:var(--text-muted); font-weight:700;">
+          عدد الأصناف الراكدة: <strong id="stagnantCount" style="color:var(--primary-red);">0</strong> صنف
+          • إجمالي القطع الراكدة: <strong id="stagnantTotalQty" style="color:var(--primary-blue);">0</strong> قطعة
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>كود المنتج</th>
+                <th>كود المنتج القديم</th>
+                <th style="text-align:center;">القسم</th>
+                <th>الوصف</th>
+                <th style="text-align:center;">الرصيد الراكد</th>
+                <th style="text-align:center;">تاريخ آخر تسليم</th>
+                <th style="text-align:center;">حالة الركود</th>
+                <th style="text-align:center;">الكارت</th>
+              </tr>
+            </thead>
+            <tbody id="stagnantTableBody"></tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <div id="stagnantPageInfo">صفحة 1 من 1</div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-outline btn-sm" id="btnStagPrev" onclick="changeStagPage(-1)">السابق</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnStagNext" onclick="changeStagPage(1)">التالي</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="footer">تم التطوير بواسطة م. أحمد عزوز - قسم التطوير - مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)</div>
+</div>
+
+<div class="modal-overlay" id="itemCardModal" onclick="if(event.target===this) closeModal('itemCardModal')">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3 class="card-title">📋 كارت حركة الصنف التفصيلي</h3>
+      <button type="button" class="modal-close" onclick="closeModal('itemCardModal')">×</button>
+    </div>
+    <div id="itemCardSummary" style="background:#f8fafc; padding:14px; border-radius:8px; border:1px solid var(--border-color); margin-bottom:16px;"></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>رقم الإذن</th><th>النوع</th><th>التاريخ والوقت</th><th>الجهة / السبب</th><th>المسؤول</th>
+            <th style="text-align:center;">قبل</th><th style="text-align:center;">الحركة</th><th style="text-align:center;">بعد</th>
+          </tr>
+        </thead>
+        <tbody id="itemCardHistoryBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="singleAddModal" onclick="if(event.target===this) closeModal('singleAddModal')">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <h3 class="card-title" id="singleAddTitle">➕ إضافة كود سريع</h3>
+      <button type="button" class="modal-close" onclick="closeModal('singleAddModal')">×</button>
+    </div>
+    <div id="singleAddAlert" class="alert-box alert-error"></div>
+
+    <div class="autocomplete-wrap">
+      <label for="singleAddInput">أدخل كود المنتج (الجديد أو القديم) أو ابحث بالوصف:</label>
+      <input type="text" id="singleAddInput" placeholder="اكتب الكود أو امسح الباركود..." oninput="searchSingleAddItems()" onkeydown="handleSingleAddKey(event)" autocomplete="off">
+      <div class="autocomplete-list" id="singleAddAcList"></div>
+    </div>
+
+    <div id="singleAddPreview" style="display:none; background:#f8fafc; border:1.5px solid var(--primary-blue); border-radius:8px; padding:12px 14px; margin-bottom:14px; font-size:13px;"></div>
+
+    <div class="form-group">
+      <label for="singleAddQty">الكمية:</label>
+      <input type="number" id="singleAddQty" min="1" step="any" value="1" onkeydown="if(event.key==='Enter'){ event.preventDefault(); confirmSingleAddCode(); }">
+    </div>
+
+    <div class="form-group" id="singleAddCostWrap" style="display:none;">
+      <label for="singleAddCostInput">التكلفة المعتمدة (EGP — اختياري للتعديل):</label>
+      <input type="number" id="singleAddCostInput" min="0" step="any" placeholder="التكلفة المسجلة تلقائياً..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); confirmSingleAddCode(); }">
+    </div>
+
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('singleAddModal')">إلغاء</button>
+      <button type="button" class="btn btn-primary" id="btnConfirmSingleAdd" onclick="confirmSingleAddCode()">➕ إضافة للسلة</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="finPricingSettingsModal" onclick="if(event.target===this) closeModal('finPricingSettingsModal')">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <h3 class="card-title" style="color:var(--primary-blue);">⚙️ إعدادات سعر البيع المبدئي للإدارة المالية</h3>
+      <button type="button" class="modal-close" onclick="closeModal('finPricingSettingsModal')">×</button>
+    </div>
+    <div id="finSetAlert" class="alert-box alert-error"></div>
+
+    <div class="toggle-switch-row">
+      <div>
+        <div style="font-size:14px; font-weight:800; color:var(--primary-blue);">إظهار سعر البيع المبدئي في جرد الإدارة المالية</div>
+        <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">عند الإيقاف يُخفى العمود تماماً عن جميع حسابات الإدارة المالية</div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="chkFinShowInitPrice" checked onchange="updateFinPricingPreview()">
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="form-group">
+      <label for="inputFinPriceRatio">نسبة التسعير المبدئي للتكلفة (سعر البيع المبدئي = التكلفة ÷ النسبة):</label>
+      <div class="ratio-bar" id="finSetRatioBar">
+        <button type="button" class="pill-btn" data-ratio="0.50" onclick="setFinPricingRatioPreset(0.50)">0.50</button>
+        <button type="button" class="pill-btn" data-ratio="0.65" onclick="setFinPricingRatioPreset(0.65)">0.65</button>
+        <button type="button" class="pill-btn" data-ratio="0.70" onclick="setFinPricingRatioPreset(0.70)">0.70</button>
+        <button type="button" class="pill-btn" data-ratio="0.75" onclick="setFinPricingRatioPreset(0.75)">0.75</button>
+        <button type="button" class="pill-btn" data-ratio="0.80" onclick="setFinPricingRatioPreset(0.80)">0.80</button>
+      </div>
+      <input type="number" id="inputFinPriceRatio" min="0.06" max="2" step="0.01" value="0.75" oninput="updateFinPricingPreview()">
+    </div>
+
+    <div class="fin-preview-box" id="finSetPreviewBox"></div>
+
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('finPricingSettingsModal')">إلغاء</button>
+      <button type="button" class="btn btn-primary" onclick="saveFinancePricingSettings()">✅ حفظ وتطبيق الإعدادات</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="bulkAddModal" onclick="if(event.target===this) closeModal('bulkAddModal')">
+  <div class="modal-box modal-md">
+    <div class="modal-header">
+      <h3 class="card-title" id="bulkAddTitle">📥 إضافة مجموعة أكواد دفعة واحدة</h3>
+      <button type="button" class="modal-close" onclick="closeModal('bulkAddModal')">×</button>
+    </div>
+    <div id="bulkAddAlert" class="alert-box alert-error"></div>
+    <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px 14px; font-size:13px; color:var(--primary-blue); margin-bottom:14px; line-height:1.7;">
+      الصق قائمة الأكواد هنا (كل كود في سطر، أو انسخ عمودين من Excel: <strong>كود المنتج</strong> ثم <strong>الكمية</strong>).<br>
+      يدعم النظام <strong>كود المنتج الجديد</strong> و<strong>كود المنتج القديم</strong> تلقائياً؛ وفي حال عدم كتابة كمية تُحتسب تلقائياً <strong>(1)</strong>.
+    </div>
+    <div class="form-group">
+      <label for="bulkAddTextarea">قائمة الأكواد (والكميات اختيارياً):</label>
+      <textarea id="bulkAddTextarea" rows="7" placeholder="مثال:&#10;60702&#10;60703  5&#10;60604, 10" style="direction:ltr; text-align:right; font-family:monospace; font-size:14px;" oninput="previewBulkCodes()"></textarea>
+    </div>
+    <div id="bulkPreviewBox" style="display:none; margin-bottom:16px;">
+      <div id="bulkPreviewSummary" style="font-size:13px; font-weight:700; margin-bottom:8px;"></div>
+      <div class="table-wrap" style="max-height:240px; overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>الكود المُدخل / المطابق</th><th>الوصف</th><th id="thBulkAvailCol" style="text-align:center;">المتاح</th>
+              <th style="text-align:center;">الكمية</th><th style="text-align:center;">حالة الفحص</th>
+            </tr>
+          </thead>
+          <tbody id="bulkPreviewBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('bulkAddModal')">إلغاء</button>
+      <button type="button" class="btn btn-primary" id="btnConfirmBulkAdd" disabled onclick="confirmBulkAddCodes()">➕ إضافة الأكواد الصالحة</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="stockAdjModal" onclick="if(event.target===this) closeModal('stockAdjModal')">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <h3 class="card-title">⚖️ تنفيذ تسوية جردية (عجز / زيادة / تالف)</h3>
+      <button type="button" class="modal-close" onclick="closeModal('stockAdjModal')">×</button>
+    </div>
+
+    <div id="stkAlert" class="alert-box alert-error"></div>
+
+    <div class="autocomplete-wrap">
+      <label for="stkItemSearch">اختر المنتج المطلوب تسوية رصيده:</label>
+      <input type="text" id="stkItemSearch" placeholder="ابحث بكود المنتج، كود المنتج القديم، أو الوصف..." oninput="searchStockAdjItems()" autocomplete="off">
+      <div class="autocomplete-list" id="stkAcList"></div>
+    </div>
+
+    <div id="stkSelectedSummary" style="display:none; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:13px;"></div>
+
+    <div class="form-group">
+      <label>طريقة إدخال التسوية:</label>
+      <div class="mode-switch" style="margin-bottom:0;">
+        <button type="button" id="btnStkModeTarget" class="active" onclick="setStockAdjMode('target')">الرصيد الفعلي بعد الجرد</button>
+        <button type="button" id="btnStkModeDelta" onclick="setStockAdjMode('delta')">قيمة الفرق (+/-)</button>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="stkValueInput" id="stkValueLabel">الرصيد الفعلي الموجود بالمخزن:</label>
+      <input type="number" id="stkValueInput" step="any" placeholder="أدخل الرقم..." oninput="updateStockAdjPreview()">
+    </div>
+
+    <div class="stk-preview-box" id="stkPreviewBox">
+      <div class="stk-preview-grid">
+        <div class="stk-stat">
+          <div class="stk-stat-label">الرصيد بالنظام قبل</div>
+          <div class="stk-stat-val" id="stkPrevBefore">0</div>
+        </div>
+        <div class="stk-stat">
+          <div class="stk-stat-label">فرق التسوية</div>
+          <div class="stk-stat-val" id="stkPrevDelta">0</div>
+        </div>
+        <div class="stk-stat">
+          <div class="stk-stat-label">الرصيد الجديد بعد</div>
+          <div class="stk-stat-val" id="stkPrevAfter">0</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="stkReasonType">تصنيف التسوية:</label>
+      <select id="stkReasonType">
+        <option value="عجز جرد">عجز جرد</option>
+        <option value="زيادة جرد">زيادة جرد</option>
+        <option value="تالف / هالك">تالف / هالك</option>
+        <option value="تسوية جردية">تسوية جردية عامة</option>
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label for="stkNotes">تفاصيل وسبب التسوية (إلزامي للتوثيق):</label>
+      <textarea id="stkNotes" rows="2" placeholder="مثال: جرد شهري لمخزن المفروشات..."></textarea>
+    </div>
+
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('stockAdjModal')">إلغاء</button>
+      <button type="button" class="btn btn-primary" onclick="submitStockAdjustment()">✅ اعتماد التسوية الجردية</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="auditTimelineModal" onclick="if(event.target===this) closeModal('auditTimelineModal')">
+  <div class="modal-box modal-md">
+    <div class="modal-header">
+      <h3 class="card-title" id="auditTimelineTitle">🕒 سجل التدقيق والعمليات الكامل</h3>
+      <button type="button" class="modal-close" onclick="closeModal('auditTimelineModal')">×</button>
+    </div>
+    <div id="auditTimelineSummary" style="background:#f8fafc; border:1px solid var(--border-color); border-radius:8px; padding:12px 14px; margin-bottom:16px; font-size:13.5px; line-height:1.7;"></div>
+    <div id="auditTimelineContainer"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="whDecisionModal" onclick="if(event.target===this) closeModal('whDecisionModal')">
+  <div class="modal-box modal-md">
+    <div class="modal-header">
+      <h3 class="card-title" style="color:var(--primary-red);">📦 مراجعة واعتماد التسليم بالمخازن</h3>
+      <button type="button" class="modal-close" onclick="closeModal('whDecisionModal')">×</button>
+    </div>
+    <div id="whDecAlert" class="alert-box alert-error"></div>
+    <div id="whDecSummary" style="background:#f8fafc; border:1px solid var(--border-color); border-radius:8px; padding:12px 14px; margin-bottom:14px; font-size:13.5px; line-height:1.7;"></div>
+
+    <div class="table-wrap" style="margin-bottom:14px;">
+      <table>
+        <thead>
+          <tr>
+            <th>كود المنتج</th><th>كود المنتج القديم</th><th>الوصف</th>
+            <th style="text-align:center;">المتاح حالياً</th><th style="text-align:center;">الكمية المطلوبة</th>
+          </tr>
+        </thead>
+        <tbody id="whDecItemsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="form-group">
+      <label for="whDecNotes">ملاحظات التسليم (اختيارية عند الاعتماد — وإلزامية لتوضيح السبب عند الرفض):</label>
+      <textarea id="whDecNotes" rows="2" placeholder="أضف ملاحظات التسليم أو سبب الرفض..."></textarea>
+    </div>
+
+    <div style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('whDecisionModal')">إغلاق</button>
+      <button type="button" class="btn btn-danger" id="btnWhReject" onclick="submitWarehouseDecision('reject')">⛔ تم رفض التسليم</button>
+      <button type="button" class="btn btn-success" id="btnWhApprove" onclick="submitWarehouseDecision('approve')">✅ تم التسليم من المخازن</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="finDecisionModal" onclick="if(event.target===this) closeModal('finDecisionModal')">
+  <div class="modal-box modal-md">
+    <div class="modal-header">
+      <h3 class="card-title" style="color:var(--accent-teal);">💼 مراجعة وتسجيل الفاتورة — الإدارة المالية</h3>
+      <button type="button" class="modal-close" onclick="closeModal('finDecisionModal')">×</button>
+    </div>
+    <div id="finDecAlert" class="alert-box alert-error"></div>
+    <div id="finDecSummary" style="background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px; padding:12px 14px; margin-bottom:14px; font-size:13.5px; line-height:1.7;"></div>
+
+    <div class="table-wrap" style="margin-bottom:14px;">
+      <table>
+        <thead>
+          <tr>
+            <th>كود المنتج</th><th>الوصف</th><th style="text-align:center;">الكمية</th>
+            <th style="text-align:center;">سعر البيع</th><th style="text-align:center;">الإجمالي</th>
+          </tr>
+        </thead>
+        <tbody id="finDecItemsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="form-group">
+      <label for="finDecNotes">ملاحظات الإدارة المالية (اختيارية عند التسجيل — وإلزامية لتوضيح السبب عند الرفض):</label>
+      <textarea id="finDecNotes" rows="2" placeholder="مثال: رقم القيد أو الإيصال أو سبب رفض الفاتورة..."></textarea>
+    </div>
+
+    <div style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('finDecisionModal')">إغلاق</button>
+      <button type="button" class="btn btn-danger" id="btnFinReject" onclick="submitFinanceDecision('reject')">⛔ تم رفض الفاتورة</button>
+      <button type="button" class="btn btn-teal" id="btnFinApprove" onclick="submitFinanceDecision('approve')">✅ تم تسجيل الفاتورة</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="salesPrqPricingModal" onclick="if(event.target===this) closeModal('salesPrqPricingModal')">
+  <div class="modal-box modal-xl">
+    <div class="modal-header">
+      <h3 class="card-title" style="color:var(--accent-prq);">🏷️ تسعير طلب الأسعار — إدارة المبيعات</h3>
+      <button type="button" class="modal-close" onclick="closeModal('salesPrqPricingModal')">×</button>
+    </div>
+
+    <div id="salesPrqAlert" class="alert-box alert-error"></div>
+    <div id="salesPrqMetaSummary" style="background:#f8fafc; border:1px solid var(--border-color); border-radius:8px; padding:12px 14px; margin-bottom:14px; font-size:13.5px; line-height:1.7;"></div>
+
+    <div class="prq-pricing-toolbar" id="salesPrqControlsBar">
+      <div class="form-group">
+        <label>عملة التسعير:</label>
+        <div class="mode-switch purple" style="margin-bottom:0;">
+          <button type="button" id="btnSalesPrqCurrEGP" class="active" onclick="setSalesPrqCurrency('EGP')">جنيه مصري (EGP)</button>
+          <button type="button" id="btnSalesPrqCurrUSD" onclick="setSalesPrqCurrency('USD')">دولار أمريكي (USD)</button>
+        </div>
+      </div>
+
+      <div class="form-group" id="salesPrqUsdWrap" style="display:none;">
+        <label for="salesPrqUsdRateInput">سعر صرف الدولار الأمريكي:</label>
+        <input type="number" id="salesPrqUsdRateInput" min="1" step="0.01" value="52" oninput="onSalesPrqUsdRateChange()">
+      </div>
+
+      <div class="form-group" style="grid-column: span 2;">
+        <label>معامل التسعير الافتراضي (التكلفة ÷ النسبة):</label>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <div class="ratio-bar" id="salesPrqRatioBar" style="margin-bottom:0;">
+            <button type="button" class="pill-btn" data-ratio="0.50" onclick="setSalesPrqDefaultRatio(0.50)">0.50</button>
+            <button type="button" class="pill-btn" data-ratio="0.70" onclick="setSalesPrqDefaultRatio(0.70)">0.70</button>
+            <button type="button" class="pill-btn ratio-active" data-ratio="0.75" onclick="setSalesPrqDefaultRatio(0.75)">0.75</button>
+            <button type="button" class="pill-btn" data-ratio="0.80" onclick="setSalesPrqDefaultRatio(0.80)">0.80</button>
+          </div>
+          <input type="number" id="salesPrqCustomRatioInput" min="0.05" max="2" step="0.01" value="0.75" style="width:95px; text-align:center; font-weight:700;" oninput="onSalesPrqCustomRatioInput()">
+        </div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>كود المنتج</th>
+            <th>كود قديم</th>
+            <th>الوصف</th>
+            <th style="text-align:center;">الكمية</th>
+            <th style="text-align:center;">التكلفة (EGP)</th>
+            <th style="text-align:center;">النسبة</th>
+            <th style="text-align:center;" id="thSalesPrqPriceHeader">سعر البيع (EGP)</th>
+            <th style="text-align:center;">الإجمالي</th>
+          </tr>
+        </thead>
+        <tbody id="salesPrqItemsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="prq-summary-strip">
+      <div class="inv-total-item">
+        <div class="inv-total-label">عدد الأصناف / القطع</div>
+        <div class="inv-total-val" id="salesPrqSumCount" style="direction:rtl; font-size:15.5px;">0 صنف / 0 قطعة</div>
+      </div>
+      <div class="inv-total-item cost-card">
+        <div class="inv-total-label">إجمالي التكلفة (EGP)</div>
+        <div class="inv-total-val" id="salesPrqSumCost" style="color:#9a3412;">0.00 EGP</div>
+      </div>
+      <div class="inv-total-item highlight">
+        <div class="inv-total-label">إجمالي سعر البيع النهائي</div>
+        <div class="inv-total-val" id="salesPrqSumFinal">0.00 EGP</div>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="salesPrqNotes">ملاحظات إدارة المبيعات (اختيارية عند التسعير — وإلزامية لتوضيح السبب عند الرفض):</label>
+      <textarea id="salesPrqNotes" rows="2" placeholder="مثال: الأسعار سارية لمدة 7 أيام أو سبب رفض الطلب..."></textarea>
+    </div>
+
+    <div style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('salesPrqPricingModal')">إغلاق</button>
+      <button type="button" class="btn btn-danger" id="btnSalesPrqReject" onclick="submitSalesPriceDecision('reject')">⛔ رفض الطلب</button>
+      <button type="button" class="btn btn-teal" id="btnSalesPrqApprove" onclick="submitSalesPriceDecision('approve')">✅ اعتماد وإرسال الأسعار للإدارة المالية</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="priceReqPrintModal" onclick="if(event.target===this) closeModal('priceReqPrintModal')">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3 class="card-title" style="color:var(--accent-prq);">🏷️ معاينة وطباعة بيان الأسعار</h3>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-excel btn-sm" id="btnExportPrqExcel" onclick="exportCurrentPriceRequestExcel()">📊 تحميل Excel</button>
+        <button type="button" class="btn btn-teal btn-sm" onclick="triggerCleanPrint('priceReqDocContent')">🖨️ طباعة / حفظ PDF</button>
+        <button type="button" class="modal-close" onclick="closeModal('priceReqPrintModal')">×</button>
+      </div>
+    </div>
+
+    <div id="priceReqDocContent">
+      <div class="printable-doc">
+        <div class="doc-accent-strip"></div>
+
+        <div class="permit-doc-header">
+          <div class="permit-doc-brand">
+            <img src="logo.jpg" alt="MEi Group" onerror="this.style.display='none'">
+            <div>
+              <div class="permit-doc-brand-ar">مجموعة المحمدين للتجارة والاستيراد والتصدير</div>
+              <div class="permit-doc-brand-en">MEi Group</div>
+              <div class="permit-doc-brand-sub">meigroup.shop</div>
+            </div>
+          </div>
+          <div class="permit-doc-center">
+            <div class="permit-doc-type" id="prqPrintTitle">بيان أسعار معتمد</div>
+            <div class="permit-doc-id" id="prqPrintId">PRQ-2026-12-28-01</div>
+          </div>
+          <div class="permit-qr-box"><div id="prqPrintQrContainer"></div></div>
+        </div>
+
+        <div class="doc-body-section">
+          <div class="doc-info-grid">
+            <div class="doc-info-card accent-teal">
+              <div class="doc-info-row">
+                <span class="doc-info-label">التاريخ والوقت:</span>
+                <span class="doc-info-value"><span id="prqPrintDate" class="serial-ltr"></span> • <span id="prqPrintTime"></span></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">القسم / العملة:</span>
+                <span class="doc-info-value"><span id="prqPrintDivision"></span> • <span id="prqPrintCurrency"></span></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">الجهة / العميل:</span>
+                <span class="doc-info-value emphasis" id="prqPrintCustomer"></span>
+              </div>
+            </div>
+            <div class="doc-info-card">
+              <div class="doc-info-row">
+                <span class="doc-info-label">مقدم الطلب:</span>
+                <span class="doc-info-value" id="prqPrintRequester"></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">المسعّر (المبيعات):</span>
+                <span class="doc-info-value" id="prqPrintPricedBy"></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">حالة الطلب:</span>
+                <span id="prqPrintStatus" class="doc-status-pill"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="doc-notes-strip" id="prqPrintNotesWrap" style="display:none;">
+            <strong>ملاحظات:</strong> <span id="prqPrintNotes"></span>
+          </div>
+
+          <table class="doc-table">
+            <colgroup>
+              <col style="width:4%;">
+              <col style="width:11%;">
+              <col style="width:14%;">
+              <col style="width:34%;">
+              <col style="width:7%;">
+              <col style="width:16%;">
+              <col style="width:14%;">
+            </colgroup>
+            <thead>
+              <tr>
+                <th class="th-nowrap">م</th>
+                <th class="th-nowrap">كود المنتج</th>
+                <th class="th-nowrap">كود المنتج القديم</th>
+                <th>الوصف</th>
+                <th class="th-nowrap">الكمية</th>
+                <th class="th-nowrap" id="prqPrintUnitHeader">سعر الوحدة</th>
+                <th class="th-nowrap" id="prqPrintTotalHeader">الإجمالي</th>
+              </tr>
+            </thead>
+            <tbody id="prqPrintItemsBody"></tbody>
+          </table>
+
+          <div class="inv-print-totals" id="prqPrintTotalsWrap">
+            <div class="tafqeet-box">
+              <div style="font-size:12px; color:var(--text-muted); margin-bottom:4px;">إجمالي المبلغ كتابةً:</div>
+              <div id="prqPrintTafqeet"></div>
+              <div style="margin-top:8px; font-size:12px; color:var(--text-muted);">
+                إجمالي عدد الأصناف: <strong id="prqPrintLinesCount">0</strong> • إجمالي القطع: <strong id="prqPrintQtyCount">0</strong>
+              </div>
+            </div>
+
+            <div class="grand-total-box">
+              <div class="grand-total-label">إجمالي سعر البيع النهائي</div>
+              <div class="grand-total-val" id="prqPrintGrandTotal">0.00 EGP</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="doc-bottom-section">
+          <div class="permit-signatures">
+            <div class="sig-box">
+              <div>إدارة المبيعات</div>
+              <div class="sig-line"></div>
+            </div>
+            <div class="sig-box">
+              <div>الإدارة المالية</div>
+              <div class="sig-line"></div>
+            </div>
+            <div class="sig-box">
+              <div>العضو المنتدب التنفيذي</div>
+              <div class="sig-line"></div>
+            </div>
+          </div>
+
+          <div class="doc-footer-credit">تم التطوير بواسطة م. أحمد عزوز - قسم التطوير - مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="routeInvoiceModal" onclick="if(event.target===this) closeModal('routeInvoiceModal')">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <h3 class="card-title" style="color:var(--accent-purple);">🔀 توجيه الفاتورة للأقسام</h3>
+      <button type="button" class="modal-close" onclick="closeModal('routeInvoiceModal')">×</button>
+    </div>
+    <div id="routeInvAlert" class="alert-box alert-error"></div>
+    <div id="routeInvSummary" style="background:#eef2ff; border:1px solid #c7d2fe; border-radius:8px; padding:12px 14px; margin-bottom:16px; font-size:13.5px; line-height:1.7;"></div>
+    <div class="routing-box">
+      <label class="check-row" id="routeWhRow">
+        <input type="checkbox" id="chkRouteWhLater">
+        <span>إرسال للمخازن (بانتظار التسليم من المخازن)</span>
+      </label>
+      <label class="check-row" id="routeFinRow">
+        <input type="checkbox" id="chkRouteFinLater">
+        <span>إرسال للإدارة المالية (بانتظار تسجيل الفاتورة)</span>
+      </label>
+    </div>
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('routeInvoiceModal')">إلغاء</button>
+      <button type="button" class="btn btn-purple" onclick="confirmRouteInvoice()">✅ تأكيد التوجيه</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="cancelInvoiceModal" onclick="if(event.target===this) closeModal('cancelInvoiceModal')">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <h3 class="card-title" style="color:var(--primary-red);">⛔ تأكيد إلغاء الفاتورة</h3>
+      <button type="button" class="modal-close" onclick="closeModal('cancelInvoiceModal')">×</button>
+    </div>
+    <div id="cancelInvAlert" class="alert-box alert-error"></div>
+    <div id="cancelInvSummary" style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px; margin-bottom:16px; font-size:13.5px; line-height:1.7;"></div>
+    <div class="form-group">
+      <label for="cancelInvReason">سبب إلغاء الفاتورة (إلزامي للتوثيق):</label>
+      <textarea id="cancelInvReason" rows="3" placeholder="اكتب سبب الإلغاء..."></textarea>
+    </div>
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('cancelInvoiceModal')">تراجع</button>
+      <button type="button" class="btn btn-danger" onclick="confirmCancelInvoice()">⛔ تأكيد الإلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="reversalModal" onclick="if(event.target===this) closeModal('reversalModal')">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <h3 class="card-title" style="color:var(--primary-red);">↩️ تأكيد عكس الإذن المخزني</h3>
+      <button type="button" class="modal-close" onclick="closeModal('reversalModal')">×</button>
+    </div>
+    <div id="revAlert" class="alert-box alert-error"></div>
+    <div id="revPermitSummary" style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px; margin-bottom:16px; font-size:13.5px; line-height:1.7;"></div>
+    <div class="form-group">
+      <label for="revReasonInput">سبب عكس الإذن (إلزامي للتوثيق):</label>
+      <textarea id="revReasonInput" rows="3" placeholder="اكتب سبب العكس..."></textarea>
+    </div>
+    <div style="display:flex; gap:10px; justify-content:flex-end;">
+      <button type="button" class="btn btn-outline" onclick="closeModal('reversalModal')">إلغاء</button>
+      <button type="button" class="btn btn-danger" onclick="confirmPermitReversal()">✅ تنفيذ العكس وإرجاع الأرصدة</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="printModal" onclick="if(event.target===this) closeModal('printModal')">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3 class="card-title">🖨️ معاينة وطباعة الإذن المخزني</h3>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="btn btn-primary btn-sm" onclick="triggerCleanPrint('printDocContent')">🖨️ طباعة / حفظ PDF</button>
+        <button type="button" class="modal-close" onclick="closeModal('printModal')">×</button>
+      </div>
+    </div>
+
+    <div id="printDocContent">
+      <div class="printable-doc">
+        <div class="doc-accent-strip"></div>
+
+        <div class="permit-doc-header">
+          <div class="permit-doc-brand">
+            <img src="logo.jpg" alt="MEi Group" onerror="this.style.display='none'">
+            <div>
+              <div class="permit-doc-brand-ar">مجموعة المحمدين للتجارة والاستيراد والتصدير</div>
+              <div class="permit-doc-brand-en">MEi Group</div>
+              <div class="permit-doc-brand-sub">إدارة المخازن والمستودعات</div>
+            </div>
+          </div>
+          <div class="permit-doc-center">
+            <div class="permit-doc-type" id="printTypeLabel">إذن تسليم مخزني</div>
+            <div class="permit-doc-id" id="printPermitId">DEL-LOC-2026-12-28-1</div>
+            <div id="printRefWrap" class="doc-linked-permit" style="display:none;">
+              <span>المرجع المرتبط:</span> <span id="printRef" class="serial-ltr"></span>
+            </div>
+          </div>
+          <div class="permit-qr-box"><div id="printQrContainer"></div></div>
+        </div>
+
+        <div class="doc-body-section">
+          <div class="doc-info-grid">
+            <div class="doc-info-card">
+              <div class="doc-info-row">
+                <span class="doc-info-label">التاريخ:</span>
+                <span class="doc-info-value serial-ltr" id="printDate"></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">الوقت:</span>
+                <span class="doc-info-value" id="printTime"></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">الجهة / العميل:</span>
+                <span class="doc-info-value emphasis" id="printEntity"></span>
+              </div>
+            </div>
+            <div class="doc-info-card accent-red">
+              <div class="doc-info-row">
+                <span class="doc-info-label">مسؤول المخازن:</span>
+                <span class="doc-info-value" id="printStaff"></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">حالة الإذن:</span>
+                <span id="printStatus" class="doc-status-pill"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="doc-notes-strip" id="printNotesWrap" style="display:none;">
+            <strong>ملاحظات:</strong> <span id="printNotes"></span>
+          </div>
+
+          <table class="doc-table">
+            <colgroup>
+              <col style="width:5%;">
+              <col style="width:13%;">
+              <col style="width:16%;">
+              <col style="width:56%;">
+              <col style="width:10%;">
+            </colgroup>
+            <thead>
+              <tr>
+                <th class="th-nowrap">م</th>
+                <th class="th-nowrap">كود المنتج</th>
+                <th class="th-nowrap">كود المنتج القديم</th>
+                <th>الوصف</th>
+                <th class="th-nowrap">الكمية</th>
+              </tr>
+            </thead>
+            <tbody id="printItemsBody"></tbody>
+          </table>
+
+          <div class="doc-permit-summary">
+            <span>إجمالي عدد الأصناف: <strong id="printTotalLines">0</strong></span>
+            <span>إجمالي عدد القطع: <strong id="printTotalQty" style="color:var(--primary-red); font-size:15px;">0</strong></span>
+          </div>
+
+          <div class="doc-receiver-box">
+            <div>اسم المستلم: ........................</div>
+            <div>رقم الهوية / الهاتف: ................</div>
+            <div>توقيع الاستلام: ......................</div>
+          </div>
+        </div>
+
+        <div class="doc-bottom-section">
+          <div class="permit-signatures">
+            <div class="sig-box">
+              <div>مسؤول المخازن</div>
+              <div class="sig-line"></div>
+            </div>
+            <div class="sig-box">
+              <div>مدير المفروشات</div>
+              <div class="sig-line"></div>
+            </div>
+            <div class="sig-box">
+              <div>العضو المنتدب التنفيذي</div>
+              <div class="sig-line"></div>
+            </div>
+          </div>
+
+          <div class="doc-footer-credit">تم التطوير بواسطة م. أحمد عزوز - قسم التطوير - مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="invoicePrintModal" onclick="if(event.target===this) closeModal('invoicePrintModal')">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3 class="card-title" style="color:var(--accent-purple);">🧾 معاينة وطباعة الفاتورة الرسمية</h3>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm" id="btnPrintLinkedOutFromInv" style="display:none;" onclick="printLinkedOutFromCurrentInvoice()">📦 نسخة إذن التسليم</button>
+        <button type="button" class="btn btn-excel btn-sm" id="btnExportSingleInvExcel" onclick="exportCurrentInvoiceExcel()">📊 تصدير الفاتورة Excel</button>
+        <button type="button" class="btn btn-purple btn-sm" onclick="triggerCleanPrint('invoiceDocContent')">🖨️ طباعة / حفظ PDF</button>
+        <button type="button" class="modal-close" onclick="closeModal('invoicePrintModal')">×</button>
+      </div>
+    </div>
+
+    <div id="invoiceDocContent">
+      <div class="printable-doc">
+        <div class="doc-accent-strip"></div>
+
+        <div class="permit-doc-header">
+          <div class="permit-doc-brand">
+            <img src="logo.jpg" alt="MEi Group" onerror="this.style.display='none'">
+            <div>
+              <div class="permit-doc-brand-ar">مجموعة المحمدين للتجارة والاستيراد والتصدير</div>
+              <div class="permit-doc-brand-en">MEi Group</div>
+              <div class="permit-doc-brand-sub">meigroup.shop</div>
+            </div>
+          </div>
+          <div class="permit-doc-center">
+            <div class="permit-doc-type" id="invPrintTitle">فاتورة بيع</div>
+            <div class="permit-doc-id" id="invPrintId">INV-LOC-2026-12-28-1</div>
+            <div id="invPrintLinkedOutBadge" class="doc-linked-permit" style="display:none;"></div>
+          </div>
+          <div class="permit-qr-box"><div id="invPrintQrContainer"></div></div>
+        </div>
+
+        <div class="doc-body-section">
+          <div class="doc-info-grid">
+            <div class="doc-info-card">
+              <div class="doc-info-row">
+                <span class="doc-info-label">التاريخ والوقت:</span>
+                <span class="doc-info-value"><span id="invPrintDate" class="serial-ltr"></span> • <span id="invPrintTime"></span></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">التصنيف / العملة:</span>
+                <span class="doc-info-value"><span id="invPrintType"></span> • <span id="invPrintCurrency"></span></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">الجهة / العميل:</span>
+                <span class="doc-info-value emphasis" id="invPrintCustomer"></span>
+              </div>
+            </div>
+            <div class="doc-info-card accent-red">
+              <div class="doc-info-row">
+                <span class="doc-info-label">مُصدر الفاتورة:</span>
+                <span class="doc-info-value" id="invPrintIssuer"></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">حالة الفاتورة:</span>
+                <span id="invPrintStatus" class="doc-status-pill"></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">موقف المخازن:</span>
+                <span class="doc-info-value" id="invPrintWhBadge"></span>
+              </div>
+              <div class="doc-info-row">
+                <span class="doc-info-label">موقف الإدارة المالية:</span>
+                <span class="doc-info-value" id="invPrintFinBadge"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="doc-notes-strip" id="invPrintNotesWrap" style="display:none;">
+            <strong>ملاحظات:</strong> <span id="invPrintNotes"></span>
+          </div>
+
+          <table class="doc-table">
+            <colgroup>
+              <col style="width:4%;">
+              <col style="width:11%;">
+              <col style="width:14%;">
+              <col style="width:34%;">
+              <col style="width:7%;">
+              <col style="width:16%;">
+              <col style="width:14%;">
+            </colgroup>
+            <thead>
+              <tr>
+                <th class="th-nowrap">م</th>
+                <th class="th-nowrap">كود المنتج</th>
+                <th class="th-nowrap">كود المنتج القديم</th>
+                <th>الوصف</th>
+                <th class="th-nowrap">الكمية</th>
+                <th class="th-nowrap" id="invPrintUnitHeader">سعر الوحدة</th>
+                <th class="th-nowrap" id="invPrintTotalHeader">الإجمالي</th>
+              </tr>
+            </thead>
+            <tbody id="invPrintItemsBody"></tbody>
+          </table>
+
+          <div class="inv-print-totals">
+            <div class="tafqeet-box">
+              <div style="font-size:12px; color:var(--text-muted); margin-bottom:4px;">إجمالي المبلغ كتابةً:</div>
+              <div id="invPrintTafqeet"></div>
+              <div style="margin-top:8px; font-size:12px; color:var(--text-muted);">
+                إجمالي عدد الأصناف: <strong id="invPrintLinesCount">0</strong> • إجمالي القطع: <strong id="invPrintQtyCount">0</strong>
+              </div>
+            </div>
+
+            <div class="grand-total-box">
+              <div class="grand-total-label">إجمالي سعر البيع النهائي</div>
+              <div class="grand-total-val" id="invPrintGrandTotal">0.00 EGP</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="doc-bottom-section">
+          <div class="permit-signatures">
+            <div class="sig-box">
+              <div>إدارة المبيعات</div>
+              <div class="sig-line"></div>
+            </div>
+            <div class="sig-box">
+              <div>الإدارة المالية</div>
+              <div class="sig-line"></div>
+            </div>
+            <div class="sig-box">
+              <div>العضو المنتدب التنفيذي</div>
+              <div class="sig-line"></div>
+            </div>
+          </div>
+
+          <div class="doc-footer-credit">تم التطوير بواسطة م. أحمد عزوز - قسم التطوير - مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="printStage"></div>
+
+<script src="core.js?v=5.2"></script>
+<script src="warehouse.js?v=5.2"></script>
+<script src="invoicing.js?v=5.2"></script>
+<script src="accounting.js?v=5.2"></script>
+
+</body>
+</html>
