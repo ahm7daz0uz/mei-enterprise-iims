@@ -12,11 +12,74 @@ function setInvFilter(filter) {
   renderInventory();
 }
 
+function getInventoryConsumptionData(code) {
+  const rec = (state.consumptionsByCode && code) ? state.consumptionsByCode[code] : null;
+  if (!rec) return { fabrics: [], fibers: [] };
+  const fabrics = Array.isArray(rec.fabrics)
+    ? rec.fabrics.filter(f => f && (f.name || "").trim() && Number(f.qty) > 0)
+    : [];
+  const fibers = Array.isArray(rec.fibers)
+    ? rec.fibers
+        .filter(f => f && (f.name || "").trim() && Number(f.qty) > 0)
+        .map(f => ({
+          name: typeof normalizeFiberLabelClient === "function" ? normalizeFiberLabelClient(f.name) : f.name,
+          qty:  f.qty,
+          unit: f.unit || "كيلو"
+        }))
+    : [];
+  return { fabrics, fibers };
+}
+
+function hasInventoryConsumption(code) {
+  const data = getInventoryConsumptionData(code);
+  return data.fabrics.length > 0 || data.fibers.length > 0;
+}
+
+function renderInventoryConsumptionCell(item) {
+  if (!item || item.division !== "Nefertity") {
+    return `<td class="inv-con-cell"><span class="inv-con-empty">-</span></td>`;
+  }
+  const data = getInventoryConsumptionData(item.code);
+  if (data.fabrics.length === 0 && data.fibers.length === 0) {
+    return `<td class="inv-con-cell"><span class="inv-con-empty">غير مسجل</span></td>`;
+  }
+
+  const rows = [];
+  data.fabrics.forEach(f => {
+    rows.push(`
+      <div class="inv-con-row">
+        <span class="inv-con-name" dir="auto">${escapeHtml(f.name)}</span>
+        <span class="inv-con-val" dir="rtl"><span class="serial-ltr">${roundQty(f.qty)}</span> ${escapeHtml(f.unit || "متر")}</span>
+      </div>
+    `);
+  });
+  data.fibers.forEach(f => {
+    rows.push(`
+      <div class="inv-con-row is-fiber">
+        <span class="inv-con-name" dir="auto">${escapeHtml(f.name)}</span>
+        <span class="inv-con-val" dir="rtl"><span class="serial-ltr">${roundQty(f.qty)}</span> ${escapeHtml(f.unit || "كيلو")}</span>
+      </div>
+    `);
+  });
+
+  return `<td class="inv-con-cell"><div class="inv-con-list">${rows.join("")}</div></td>`;
+}
+
+function formatInventoryConsumptionPlainText(item) {
+  if (!item || item.division !== "Nefertity") return "-";
+  const data  = getInventoryConsumptionData(item.code);
+  const lines = [];
+  data.fabrics.forEach(f => lines.push(`${f.name}: ${roundQty(f.qty)} ${f.unit || "متر"}`));
+  data.fibers.forEach(f  => lines.push(`${f.name}: ${roundQty(f.qty)} ${f.unit || "كيلو"}`));
+  return lines.length > 0 ? lines.join("\n") : "غير مسجل";
+}
+
 function getFilteredInventory() {
-  const rawQ      = (document.getElementById("invSearch")?.value || "").trim().toLowerCase();
-  const tokens    = rawQ ? rawQ.split(/\s+/).filter(Boolean) : [];
-  const divFilter = document.getElementById("invDivisionFilter")?.value || "";
-  const threshold = state.settings.lowStockThreshold || 5;
+  const rawQ       = (document.getElementById("invSearch")?.value || "").trim().toLowerCase();
+  const tokens     = rawQ ? rawQ.split(/\s+/).filter(Boolean) : [];
+  const divFilter  = document.getElementById("invDivisionFilter")?.value || "";
+  const threshold  = state.settings.lowStockThreshold || 5;
+  const showConCol = typeof shouldShowInventoryConsumptionCol === "function" && shouldShowInventoryConsumptionCol();
 
   const list = (state.inventory || []).filter(item => {
     if (divFilter && item.division !== divFilter) return false;
@@ -25,8 +88,17 @@ function getFilteredInventory() {
     if (state.invFilter === "low"      && !(item.qty > 0 && item.qty <= threshold)) return false;
     if (state.invFilter === "zero"     && item.qty > 0) return false;
     if (state.invFilter === "unpriced" && !(item.qty > 0 && !item.hasPrice)) return false;
+    if (state.invFilter === "hasCon"   && !(item.division === "Nefertity" && hasInventoryConsumption(item.code))) return false;
+    if (state.invFilter === "noCon"    && !(item.division === "Nefertity" && !hasInventoryConsumption(item.code))) return false;
     if (tokens.length === 0) return true;
-    const hay = `${item.code} ${item.oldCode} ${item.desc}`.toLowerCase();
+    let conText = "";
+    if (showConCol && item.division === "Nefertity") {
+      const cData = getInventoryConsumptionData(item.code);
+      if (cData.fabrics.length > 0 || cData.fibers.length > 0) {
+        conText = " " + cData.fabrics.map(f => f.name).join(" ") + " " + cData.fibers.map(f => f.name).join(" ");
+      }
+    }
+    const hay = `${item.code} ${item.oldCode} ${item.desc}${conText}`.toLowerCase();
     return tokens.every(t => hay.includes(t));
   });
 
@@ -43,6 +115,7 @@ function renderInventory() {
   const threshold   = state.settings.lowStockThreshold || 5;
   const p           = state.permissions;
   const showFinInit = shouldShowFinanceInitialPriceCol();
+  const showConCol  = typeof shouldShowInventoryConsumptionCol === "function" && shouldShowInventoryConsumptionCol();
 
   updateDynamicColumnHeaders();
 
@@ -67,7 +140,7 @@ function renderInventory() {
   const start   = (state.invPage - 1) * state.invPageSize;
   const slice   = filtered.slice(start, start + state.invPageSize);
   const tbody   = document.getElementById("invTableBody");
-  const colSpan = 6 + (p.canSeeCost ? 1 : 0) + (showFinInit ? 1 : 0);
+  const colSpan = 6 + (p.canSeeCost ? 1 : 0) + (showFinInit ? 1 : 0) + (showConCol ? 1 : 0);
 
   if (slice.length === 0) {
     tbody.innerHTML = renderEmptyTableRow(
@@ -89,6 +162,66 @@ function renderInventory() {
         ? `<td style="text-align:center; font-weight:800; color:${(item.initialSalePrice || 0) > 0 ? "var(--accent-teal)" : "var(--warning)"}; direction:ltr;">${(item.initialSalePrice || 0) > 0 ? formatMoney(item.initialSalePrice) : "غير مسعر"}</td>`
         : "";
 
+      const conCell = showConCol ? renderInventoryConsumptionCell(item) : "";
+
+      let primaryBtn  = "";
+      const moreItems = [];
+
+      if (p.department === "SALES" && p.canCreateInvoices) {
+        primaryBtn = `<button type="button" class="btn btn-purple btn-xs" onclick="quickAddToInvoice('${safeCode}')">🧾 للفاتورة</button>`;
+        if (p.canCreatePriceRequests) {
+          moreItems.push({ icon: "🏷️", label: "إضافة لعرض الأسعار", onClick: () => quickAddToPriceReq(item.code) });
+        }
+      } else if (p.department === "FINANCE") {
+        const finBtns = [];
+        if (p.canCreateBillingRequests) {
+          finBtns.push(`<button type="button" class="btn btn-warning btn-xs" onclick="quickAddToBreq('${safeCode}')">📨 لطلب الفوترة</button>`);
+        }
+        if (p.canCreatePriceRequests) {
+          finBtns.push(`<button type="button" class="btn btn-teal btn-xs" onclick="quickAddToPriceReq('${safeCode}')">🏷️ لعرض الأسعار</button>`);
+        }
+        primaryBtn = finBtns.join("");
+      } else if (p.department === "CONSUMPTION") {
+        if (p.canSubmitDirectConsumption && item.division === "Nefertity") {
+          primaryBtn = `<button type="button" class="btn btn-con btn-xs" onclick="quickAddToConSend('${safeCode}')">📤 إرسال استهلاك</button>`;
+        } else {
+          primaryBtn = `<span style="color:var(--text-muted); font-size:11.5px; font-weight:700;">للعرض فقط</span>`;
+        }
+      } else if (p.canWarehouseOps) {
+        primaryBtn = item.qty > 0
+          ? `<button type="button" class="btn btn-danger btn-xs" onclick="quickAddToPermit('${safeCode}', 'OUT')">📤 تسليم</button>`
+          : `<button type="button" class="btn btn-success btn-xs" onclick="quickAddToPermit('${safeCode}', 'IN')">📥 إضافة</button>`;
+        if (item.qty > 0) {
+          moreItems.push({ icon: "📥", label: "إضافة / مرتجع", cls: "item-success", onClick: () => quickAddToPermit(item.code, "IN") });
+        }
+        if (p.canCreateInvoices) {
+          moreItems.push({ icon: "🧾", label: "إضافة للفاتورة", onClick: () => quickAddToInvoice(item.code) });
+        }
+        if (p.canCreateBillingRequests) {
+          moreItems.push({ icon: "📨", label: "إضافة لطلب الفوترة", onClick: () => quickAddToBreq(item.code) });
+        }
+        if (p.canCreatePriceRequests) {
+          moreItems.push({ icon: "🏷️", label: "إضافة لعرض الأسعار", onClick: () => quickAddToPriceReq(item.code) });
+        }
+        if (p.canCreateConsumptionRequests && item.division === "Nefertity") {
+          moreItems.push({ icon: "🧵", label: "إضافة لطلب الاستهلاك", onClick: () => quickAddToCon(item.code) });
+        }
+        if (p.canSubmitDirectConsumption && item.division === "Nefertity") {
+          moreItems.push({ icon: "📤", label: "إرسال استهلاك مباشر", onClick: () => quickAddToConSend(item.code) });
+        }
+        if (p.canViewWarehouseLogs) {
+          moreItems.push({ icon: "📋", label: "كارت حركة الصنف", onClick: () => openItemCard(item.code) });
+        }
+        if (p.canStockAdjust) {
+          moreItems.push({ divider: true });
+          moreItems.push({ icon: "⚖️", label: "تسوية جردية", onClick: () => openStockAdjModal(item.code) });
+        }
+      } else if (p.canViewWarehouseLogs) {
+        primaryBtn = `<button type="button" class="btn btn-outline btn-xs" onclick="openItemCard('${safeCode}')">📋 الكارت</button>`;
+      }
+
+      const actionsCellHtml = renderActionMenuCell(primaryBtn, `inv_${item.code}`, moreItems);
+
       return `
         <tr>
           <td class="code-cell">${escapeHtml(item.code)}</td>
@@ -98,18 +231,8 @@ function renderInventory() {
           ${costCell}
           ${finInitCell}
           <td style="text-align:center;"><span class="qty-badge ${badgeCls}">${item.qty}</span></td>
-          <td style="text-align:center;">
-            <div class="actions-wrap">
-              ${p.canViewWarehouseLogs ? `<button type="button" class="btn btn-outline btn-xs" onclick="openItemCard('${safeCode}')">📋 الكارت</button>` : ""}
-              ${p.canStockAdjust ? `<button type="button" class="btn btn-warning btn-xs" onclick="openStockAdjModal('${safeCode}')">⚖️ تسوية</button>` : ""}
-              ${p.canCreateInvoices ? `<button type="button" class="btn btn-purple btn-xs" onclick="quickAddToInvoice('${safeCode}')">🧾 للفاتورة</button>` : ""}
-              ${p.canCreatePriceRequests ? `<button type="button" class="btn btn-teal btn-xs" onclick="quickAddToPriceReq('${safeCode}')">🏷️ لطلب الأسعار</button>` : ""}
-              ${p.canWarehouseOps ? `
-                <button type="button" class="btn btn-danger btn-xs" ${item.qty <= 0 ? "disabled" : ""} onclick="quickAddToPermit('${safeCode}', 'OUT')">📤 تسليم</button>
-                <button type="button" class="btn btn-success btn-xs" onclick="quickAddToPermit('${safeCode}', 'IN')">📥 إضافة</button>
-              ` : ""}
-            </div>
-          </td>
+          ${conCell}
+          <td style="text-align:center;">${actionsCellHtml}</td>
         </tr>
       `;
     }).join("");
@@ -221,10 +344,23 @@ function renderWarehouseOrders() {
 
   tbody.innerHTML = list.map(o => {
     const safeInvId   = escapeAttr(o.invoiceId);
-    const safeOutId   = escapeAttr(o.linkedOutId || o.invoiceId);
     const totalPieces = roundQty((o.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0));
     const isPending   = isWhPendingStatus(o.warehouseStatus) && o.status !== "ملغاة";
     const isCanceled  = o.status === "ملغاة";
+
+    const primaryBtn = isPending
+      ? `<button type="button" class="btn btn-success btn-xs" onclick="openWarehouseDecisionModal('${safeInvId}')">✅ اعتماد التسليم</button>`
+      : `<button type="button" class="btn btn-primary btn-xs" onclick="printWarehouseOrderSlip('${safeInvId}')">🖨️ معاينة الإذن</button>`;
+
+    const menuItems = [];
+    if (!isPending) {
+      menuItems.push({ icon: "👁️", label: "عرض التفاصيل", onClick: () => openWarehouseDecisionModal(o.invoiceId) });
+    } else {
+      menuItems.push({ icon: "🖨️", label: "معاينة الإذن", onClick: () => printWarehouseOrderSlip(o.invoiceId) });
+    }
+    menuItems.push({ icon: "💾", label: "حفظ PDF مباشر", onClick: () => saveWarehouseOrderSlipPdf(o.invoiceId) });
+    menuItems.push({ icon: "📊", label: "تصدير الإذن Excel", cls: "item-excel", onClick: () => exportWarehouseOrderSlipExcel(o.invoiceId) });
+    menuItems.push({ icon: "🕒", label: "سجل التدقيق والعمليات", onClick: () => openAuditTimeline(o.linkedOutId || o.invoiceId, o.invoiceId) });
 
     return `
       <tr style="${isCanceled ? "opacity:0.6;" : ""}">
@@ -246,16 +382,7 @@ function renderWarehouseOrders() {
         <td style="text-align:center; font-weight:700;">${(o.items || []).length} صنف / ${totalPieces} قطعة</td>
         <td>${renderApprovalBadgeHtml(o.warehouseStatus, o.warehouseApprover, o.warehouseApprovedAt, o.warehouseNotes)}</td>
         <td>${renderApprovalBadgeHtml(o.financeStatus, o.financeApprover, o.financeApprovedAt, "")}</td>
-        <td style="text-align:center;">
-          <div class="actions-wrap">
-            ${isPending
-              ? `<button type="button" class="btn btn-success btn-xs" onclick="openWarehouseDecisionModal('${safeInvId}')">✅ تغيير الحالة</button>`
-              : `<button type="button" class="btn btn-outline btn-xs" onclick="openWarehouseDecisionModal('${safeInvId}')">👁️ التفاصيل</button>`
-            }
-            <button type="button" class="btn btn-primary btn-xs" onclick="printWarehouseOrderSlip('${safeInvId}')">🖨️ طباعة</button>
-            <button type="button" class="btn btn-outline btn-xs" onclick="openAuditTimeline('${safeOutId}', '${safeInvId}')">🕒 السجل</button>
-          </div>
-        </td>
+        <td style="text-align:center;">${renderActionMenuCell(primaryBtn, `who_${o.invoiceId}`, menuItems)}</td>
       </tr>
     `;
   }).join("");
@@ -376,17 +503,11 @@ async function submitWarehouseDecision(decision) {
   }
 }
 
-function printWarehouseOrderSlip(invoiceId) {
-  const target = (invoiceId || "").toString().trim();
-  const order  = (state.warehouseOrders || []).find(o => (o.invoiceId || "").trim() === target);
-  if (!order) {
-    showToast("تعذر العثور على بيانات إذن التسليم المطلوب.", true);
-    return;
-  }
-
-  openPermitPrintModal({
+function buildPermitFromWarehouseOrder(order) {
+  return {
     permitId:  order.linkedOutId || "-",
     typeLabel: "إذن تسليم مخزني",
+    division:  order.division || "",
     date:      order.date,
     time:      order.time,
     entity:    order.customer,
@@ -397,7 +518,32 @@ function printWarehouseOrderSlip(invoiceId) {
     items:     (order.items || []).map(it => ({
       code: it.code, oldCode: it.oldCode, desc: it.desc, qty: it.qty
     }))
-  });
+  };
+}
+
+function printWarehouseOrderSlip(invoiceId) {
+  const target = (invoiceId || "").toString().trim();
+  const order  = (state.warehouseOrders || []).find(o => (o.invoiceId || "").trim() === target);
+  if (!order) {
+    showToast("تعذر العثور على بيانات إذن التسليم المطلوب.", true);
+    return;
+  }
+  openPermitPrintModal(buildPermitFromWarehouseOrder(order));
+}
+
+function saveWarehouseOrderSlipPdf(invoiceId) {
+  const target = (invoiceId || "").toString().trim();
+  const order  = (state.warehouseOrders || []).find(o => (o.invoiceId || "").trim() === target);
+  if (!order) return;
+  const cfg = buildPermitDocExportConfig(buildPermitFromWarehouseOrder(order), getDefaultShowOldCode());
+  generateOfficialDocPdf(Object.assign({}, cfg, { fileName: `${cfg.fileNameBase}.pdf` }));
+}
+
+function exportWarehouseOrderSlipExcel(invoiceId) {
+  const target = (invoiceId || "").toString().trim();
+  const order  = (state.warehouseOrders || []).find(o => (o.invoiceId || "").trim() === target);
+  if (!order) return;
+  exportPermitObjectToExcel(buildPermitFromWarehouseOrder(order), getDefaultShowOldCode());
 }
 
 function openStockAdjModal(prefillCode) {
@@ -1138,9 +1284,19 @@ function renderArchive() {
         const totalPieces   = roundQty(p.items.reduce((s, it) => s + it.qty, 0));
         const typeCls       = getPermitBadgeClass(p.permitId);
         const safeId        = escapeAttr(p.permitId);
-        const safeRef       = escapeAttr(p.refPermit || "");
         const isLinkedToInv = p.refPermit && p.refPermit.startsWith("INV-");
         const canReverse    = canReversePermits && p.status !== "تم عكسه" && !p.permitId.startsWith("ADJ-") && !isLinkedToInv;
+
+        const primaryBtn = `<button type="button" class="btn btn-primary btn-xs" onclick="reprintPermitById('${safeId}')">🖨️ معاينة الإذن</button>`;
+        const menuItems  = [
+          { icon: "💾", label: "حفظ PDF مباشر", onClick: () => savePermitByIdPdf(p.permitId) },
+          { icon: "📊", label: "تصدير الإذن Excel", cls: "item-excel", onClick: () => exportPermitByIdExcel(p.permitId) },
+          { icon: "🕒", label: "سجل التدقيق والعمليات", onClick: () => openAuditTimeline(p.permitId, p.refPermit || "") }
+        ];
+        if (canReverse) {
+          menuItems.push({ divider: true });
+          menuItems.push({ icon: "↩️", label: "عكس الإذن وإرجاع الأرصدة", cls: "item-danger", onClick: () => openReversalModal(p.permitId) });
+        }
 
         return `
           <tr style="${p.status === "تم عكسه" ? "opacity:0.65;" : ""}">
@@ -1157,13 +1313,7 @@ function renderArchive() {
             <td>${escapeHtml(p.staff)}</td>
             <td style="text-align:center; font-weight:700;">${p.items.length} صنف / ${totalPieces} قطعة</td>
             <td style="text-align:center;"><span class="qty-badge ${p.status === "تم عكسه" ? "qty-zero" : "qty-ok"}" style="font-size:11.5px;">${escapeHtml(p.status)}</span></td>
-            <td style="text-align:center;">
-              <div class="actions-wrap">
-                <button type="button" class="btn btn-primary btn-xs" onclick="reprintPermitById('${safeId}')">🖨️ طباعة</button>
-                <button type="button" class="btn btn-outline btn-xs" onclick="openAuditTimeline('${safeId}', '${safeRef}')">🕒 السجل</button>
-                ${canReverse ? `<button type="button" class="btn btn-outline btn-xs" style="color:var(--primary-red); border-color:#fecaca;" onclick="openReversalModal('${safeId}')">↩️ عكس</button>` : ""}
-              </div>
-            </td>
+            <td style="text-align:center;">${renderActionMenuCell(primaryBtn, `arch_${p.permitId}`, menuItems)}</td>
           </tr>
         `;
       }).join("");
@@ -1283,19 +1433,50 @@ function reprintPermitById(permitId) {
   openPermitPrintModal(found);
 }
 
+function resolvePermitDivisionLabel(permit) {
+  if (permit && permit.division) return permit.division;
+  const divs = new Set();
+  ((permit && permit.items) || []).forEach(it => {
+    const rec = state.inventoryMap.get(it.code) || state.priceCatalogMap.get(it.code);
+    if (rec && rec.division) divs.add(rec.division);
+  });
+  if (divs.size === 1) return Array.from(divs)[0];
+  if (divs.size > 1)   return "مشترك";
+  return (state.permissions && state.permissions.divisionScope && state.permissions.divisionScope !== "ALL")
+    ? state.permissions.divisionScope
+    : "مشترك";
+}
+
 function openPermitPrintModal(permit) {
   if (!permit) return;
 
   const displayType = (permit.typeLabel === "إذن خروج" || permit.typeLabel === "إذن صرف مخزني")
     ? "إذن تسليم مخزني"
     : (permit.typeLabel || "إذن تسليم مخزني");
+  const divisionLabel = resolvePermitDivisionLabel(permit);
+
+  state.currentPrintedPermit = Object.assign({}, permit, {
+    typeLabel: displayType,
+    division:  divisionLabel
+  });
+
+  const docEl = document.getElementById("printDocContent");
+  if (docEl) docEl.dataset.landscape = "0";
+
+  const showOld = getDefaultShowOldCode();
+  const chkOld  = document.getElementById("chkPermitShowOldCode");
+  if (chkOld) chkOld.checked = showOld;
+  toggleDocOldCode("printDocContent", showOld);
+  updatePdfFolderLabels();
 
   document.getElementById("printTypeLabel").textContent = displayType;
   document.getElementById("printPermitId").textContent  = permit.permitId;
-  document.getElementById("printDate").textContent      = permit.date;
-  document.getElementById("printTime").textContent      = formatTime12h(permit.time);
-  document.getElementById("printEntity").textContent    = permit.entity;
-  document.getElementById("printStaff").textContent     = permit.staff;
+  const divEl = document.getElementById("printDivision");
+  if (divEl) divEl.textContent = divisionLabel;
+  document.getElementById("printDate").textContent   = permit.date;
+  document.getElementById("printTime").textContent   = formatTime12h(permit.time);
+  document.getElementById("printEntity").textContent = permit.entity;
+  document.getElementById("printStaff").textContent  = permit.staff;
 
   const statusText = permit.status || "معتمد";
   const statusEl   = document.getElementById("printStatus");
@@ -1305,41 +1486,142 @@ function openPermitPrintModal(permit) {
   statusEl.textContent = statusText;
   statusEl.className   = `doc-status-pill ${statusCls}`;
 
-  const refWrap = document.getElementById("printRefWrap");
-  if (permit.refPermit) {
+  const refWrap    = document.getElementById("printRefWrap");
+  const refRow     = document.getElementById("printRefRow");
+  const refCardVal = document.getElementById("printRefCardVal");
+  if (permit.refPermit && permit.refPermit !== "-") {
     document.getElementById("printRef").textContent = permit.refPermit;
-    refWrap.style.display = "block";
+    if (refWrap)    refWrap.style.display  = "inline-flex";
+    if (refRow)     refRow.style.display   = "flex";
+    if (refCardVal) refCardVal.textContent = permit.refPermit;
   } else {
-    refWrap.style.display = "none";
-  }
-
-  const notesWrap = document.getElementById("printNotesWrap");
-  if (permit.notes) {
-    document.getElementById("printNotes").textContent = permit.notes;
-    notesWrap.style.display = "block";
-  } else {
-    notesWrap.style.display = "none";
+    if (refWrap) refWrap.style.display = "none";
+    if (refRow)  refRow.style.display  = "none";
   }
 
   let totalQty = 0;
-  document.getElementById("printItemsBody").innerHTML = (permit.items || []).map((it, idx) => {
+  const rowsHtml = (permit.items || []).map((it, idx) => {
     totalQty += Number(it.qty) || 0;
     return `
       <tr>
-        <td class="doc-num">${idx + 1}</td>
+        <td class="doc-seq">${idx + 1}</td>
         <td class="doc-num" style="color:var(--primary-blue);">${escapeHtml(it.code)}</td>
-        <td class="doc-num" style="color:var(--text-muted);">${escapeHtml(it.oldCode || "-")}</td>
+        <td class="doc-num col-old-code" style="color:var(--text-muted);">${escapeHtml(it.oldCode || "-")}</td>
         <td class="doc-desc">${escapeHtml(it.desc)}</td>
-        <td class="doc-num" style="font-size:13.5px;">${it.qty}</td>
+        <td class="doc-num" style="font-size:13px;">${it.qty}</td>
       </tr>
     `;
-  }).join("");
+  });
+
+  renderSplitTableItems("printItemsBody", "printLastItemBody", rowsHtml);
 
   document.getElementById("printTotalLines").textContent = (permit.items || []).length;
   document.getElementById("printTotalQty").textContent   = roundQty(totalQty);
 
-  renderSafeQRCode("printQrContainer", `${permit.permitId} | ${permit.date} | QTY:${roundQty(totalQty)}`);
+  renderDocNumberedNotes("printNotesWrap", "printNotesList", permit.notes || "");
+  renderSafeQRCode("printQrContainer");
   document.getElementById("printModal").style.display = "flex";
+}
+
+function buildPermitDocExportConfig(permit, showOldCode) {
+  const items    = permit.items || [];
+  const totalQty = roundQty(items.reduce((s, it) => s + (Number(it.qty) || 0), 0));
+  const leftRows = [
+    { label: "مسؤول المخازن", value: permit.staff || "-" },
+    { label: "حالة الإذن",    value: permit.status || "معتمد" }
+  ];
+  if (permit.refPermit && permit.refPermit !== "-") {
+    leftRows.push({ label: "المرجع المرتبط", value: permit.refPermit });
+  }
+
+  const columns = [
+    { header: "م",          key: "idx",  width: 7,  pdfWidth: 34, align: "center", bold: true },
+    { header: "كود المنتج", key: "code", width: 18, pdfWidth: 74, align: "center", bold: true }
+  ];
+  if (showOldCode) {
+    columns.push({ header: "كود المنتج القديم", key: "oldCode", width: 18, pdfWidth: 78, align: "center" });
+  }
+  columns.push(
+    { header: "الوصف",  key: "desc", width: showOldCode ? 50 : 66, pdfWidth: "*", align: "right"  },
+    { header: "الكمية", key: "qty",  width: 13, pdfWidth: 50, align: "center", bold: true }
+  );
+
+  return {
+    fileNameBase:    `MEi_Permit_${permit.permitId}`,
+    sheetName:       permit.typeLabel || "إذن تسليم",
+    deptLabel:       "إدارة المخازن والمستودعات",
+    docTitle:        permit.typeLabel || "إذن تسليم مخزني",
+    docId:           permit.permitId,
+    linkedBadgeText: (permit.refPermit && permit.refPermit !== "-") ? `المرجع المرتبط: ${permit.refPermit}` : "",
+    rightAccentHex:  "#11294b",
+    rightInfoRows: [
+      { label: "القسم",          value: permit.division || resolvePermitDivisionLabel(permit) },
+      { label: "التاريخ",        value: permit.date || "-" },
+      { label: "الوقت",          value: formatTime12h(permit.time) || "-" },
+      { label: "الجهة / العميل", value: permit.entity || "-", emphasis: true }
+    ],
+    leftInfoRows: leftRows,
+    notes:        permit.notes || "",
+    columns:      columns,
+    rows: items.map((it, idx) => ({
+      idx:     idx + 1,
+      code:    it.code,
+      oldCode: it.oldCode || "-",
+      desc:    it.desc,
+      qty:     Number(it.qty) || 0
+    })),
+    isPermit:   true,
+    linesCount: items.length,
+    totalQty:   totalQty,
+    signatures: ["مسؤول المخازن", "مدير المفروشات", "العضو المنتدب التنفيذي"]
+  };
+}
+
+function saveCurrentPermitPdf() {
+  const permit = state.currentPrintedPermit;
+  if (!permit) {
+    showToast("لا يوجد إذن مفتوح للحفظ حالياً.", true);
+    return;
+  }
+  const chk     = document.getElementById("chkPermitShowOldCode");
+  const showOld = chk ? Boolean(chk.checked) : getDefaultShowOldCode();
+  const cfg     = buildPermitDocExportConfig(permit, showOld);
+  generateOfficialDocPdf(Object.assign({}, cfg, { fileName: `${cfg.fileNameBase}.pdf` }));
+}
+
+function savePermitByIdPdf(permitId) {
+  const target = (permitId || "").toString().trim();
+  const found  = groupLogsIntoPermits(state.logs).find(p => (p.permitId || "").trim() === target);
+  if (!found) {
+    showToast("تعذر العثور على بيانات الإذن المطلوب.", true);
+    return;
+  }
+  const cfg = buildPermitDocExportConfig(found, getDefaultShowOldCode());
+  generateOfficialDocPdf(Object.assign({}, cfg, { fileName: `${cfg.fileNameBase}.pdf` }));
+}
+
+function exportPermitObjectToExcel(permit, showOldCode) {
+  if (!permit) return;
+  const cfg = buildPermitDocExportConfig(permit, Boolean(showOldCode));
+  exportOfficialDocExcel(Object.assign({}, cfg, { fileName: `${cfg.fileNameBase}.xlsx` }));
+}
+
+function exportCurrentPermitExcel() {
+  const permit = state.currentPrintedPermit;
+  if (!permit) {
+    showToast("لا يوجد إذن مفتوح للتصدير حالياً.", true);
+    return;
+  }
+  const chk     = document.getElementById("chkPermitShowOldCode");
+  const showOld = chk ? Boolean(chk.checked) : getDefaultShowOldCode();
+  exportPermitObjectToExcel(permit, showOld);
+}
+
+function exportPermitByIdExcel(permitId) {
+  const target = (permitId || "").toString().trim();
+  const found  = groupLogsIntoPermits(state.logs).find(p => (p.permitId || "").trim() === target);
+  if (!found) return;
+  exportPermitObjectToExcel(found, getDefaultShowOldCode());
 }
 
 function renderAnalytics() {
@@ -1551,6 +1833,7 @@ function exportInventoryExcel() {
   const filtered    = getFilteredInventory();
   const today       = getServerTodayStr();
   const showFinInit = shouldShowFinanceInitialPriceCol();
+  const showConCol  = typeof shouldShowInventoryConsumptionCol === "function" && shouldShowInventoryConsumptionCol();
   const cols = [
     { header: "كود المنتج",        key: "code",     width: 20, align: "center" },
     { header: "كود المنتج القديم", key: "oldCode",  width: 20, align: "center" },
@@ -1564,6 +1847,9 @@ function exportInventoryExcel() {
   if (showFinInit) {
     cols.push({ header: "سعر البيع المبدئي (EGP)", key: "initialSalePrice", width: 22, align: "center", numFmt: "#,##0.00" });
   }
+  if (showConCol) {
+    cols.push({ header: "الاستهلاكات", key: "consumptionsText", width: 40, align: "right" });
+  }
 
   exportExcelRTL({
     fileName:    `MEi_Inventory_${today}.xlsx`,
@@ -1574,6 +1860,7 @@ function exportInventoryExcel() {
       const r = { code: it.code, oldCode: it.oldCode, division: it.division || "-", desc: it.desc, qty: it.qty };
       if (state.permissions.canSeeCost) r.costEgp = it.costEgp || 0;
       if (showFinInit) r.initialSalePrice = it.initialSalePrice || 0;
+      if (showConCol) r.consumptionsText = formatInventoryConsumptionPlainText(it);
       return r;
     })
   });

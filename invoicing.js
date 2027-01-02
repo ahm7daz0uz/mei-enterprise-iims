@@ -3,16 +3,20 @@ function renderSalesBillingRequests() {
   const summary = document.getElementById("salesReqsSummaryText");
   if (!tbody) return;
 
-  const q      = (document.getElementById("salesReqsSearch")?.value || "").trim().toLowerCase();
-  const filter = document.getElementById("salesReqsFilterStatus")?.value || "pending";
+  const q         = (document.getElementById("salesReqsSearch")?.value || "").trim().toLowerCase();
+  const filter    = document.getElementById("salesReqsFilterStatus")?.value || "pending";
+  const srcFilter = document.getElementById("salesReqsSourceFilter")?.value || "";
 
   const list = (state.billingRequests || []).filter(req => {
     if (req.sendToSales !== "نعم") return false;
+    const isFinReq   = req.permitId.startsWith("BREQ-") || req.sourceDept === "الإدارة المالية";
+    const sourceName = isFinReq ? "الإدارة المالية" : "إدارة المخازن";
+    if (srcFilter && sourceName !== srcFilter) return false;
     if (filter === "pending"  && req.status !== "بانتظار إصدار الفاتورة") return false;
     if (filter === "invoiced" && req.status !== "تم إصدار الفاتورة")      return false;
     if (q) {
       const itemsText = (req.items || []).map(i => `${i.code} ${i.oldCode} ${i.desc}`).join(" ");
-      const hay = `${req.permitId} ${req.entity} ${req.staff} ${req.linkedInvoiceId || ""} ${req.notes || ""} ${itemsText}`.toLowerCase();
+      const hay = `${req.permitId} ${req.entity} ${req.staff} ${sourceName} ${req.invoiceType || ""} ${req.currency || ""} ${req.linkedInvoiceId || ""} ${req.notes || ""} ${itemsText}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -22,10 +26,10 @@ function renderSalesBillingRequests() {
 
   if (list.length === 0) {
     tbody.innerHTML = renderEmptyTableRow(
-      9,
+      10,
       "📨",
       "لا توجد طلبات فوترة واردة مطابقة للحالة المحددة",
-      "ستظهر هنا أذونات التسليم التي يوجّهها مدير المخازن لإدارة المبيعات لإصدار فواتيرها."
+      "ستظهر هنا أذونات التسليم الموجهة من المخازن (DEL) وطلبات الفوترة الواردة من الإدارة المالية (BREQ)."
     );
     return;
   }
@@ -34,6 +38,7 @@ function renderSalesBillingRequests() {
     const safePermitId = escapeAttr(req.permitId);
     const safeInvId    = escapeAttr(req.linkedInvoiceId || "");
     const totalPieces  = roundQty((req.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0));
+    const isFinReq     = req.permitId.startsWith("BREQ-") || req.sourceDept === "الإدارة المالية";
     const isPending    = req.status === "بانتظار إصدار الفاتورة";
     const isInvoiced   = req.status === "تم إصدار الفاتورة";
     const isCanceled   = req.status === "ملغي";
@@ -42,12 +47,44 @@ function renderSalesBillingRequests() {
     if (isInvoiced) statusBadgeCls = "qty-ok";
     else if (isCanceled) statusBadgeCls = "qty-out";
 
+    const sourceBadge = isFinReq
+      ? `<span class="source-badge source-fin">الإدارة المالية</span>`
+      : `<span class="source-badge source-wh">إدارة المخازن</span>`;
+
+    const typeCurrCell = `
+      <div style="display:flex; flex-direction:column; gap:3px; align-items:center;">
+        <div style="display:flex; gap:4px; align-items:center; justify-content:center; flex-wrap:wrap;">
+          ${renderInvoiceTypeBadge(req.invoiceTypeCode || req.invoiceType)}
+          <span class="qty-badge qty-info" style="font-size:10.8px; min-width:36px;">${escapeHtml(req.currency || "EGP")}</span>
+        </div>
+        ${!isFinReq && req.sendToFinance === "نعم" ? `<span class="approver-sub">مطلوب تسجيلها مالياً</span>` : ""}
+      </div>
+    `;
+
+    let primaryBtn  = "";
+    const menuItems = [];
+
+    if (isPending && state.permissions.canCreateInvoices) {
+      primaryBtn = `<button type="button" class="btn btn-purple btn-xs" onclick="convertPermitToInvoice('${safePermitId}')">🧾 تحويل لفاتورة</button>`;
+    } else if (isInvoiced && req.linkedInvoiceId) {
+      primaryBtn = `<button type="button" class="btn btn-primary btn-xs" onclick="reprintInvoiceById('${safeInvId}')">🖨️ الفاتورة</button>`;
+      menuItems.push({ icon: "💾", label: "حفظ الفاتورة PDF مباشر", onClick: () => saveInvoiceByIdPdf(req.linkedInvoiceId) });
+      menuItems.push({ icon: "📊", label: "تصدير الفاتورة Excel", cls: "item-excel", onClick: () => exportInvoiceByIdExcel(req.linkedInvoiceId) });
+    } else {
+      primaryBtn = `<button type="button" class="btn btn-outline btn-xs" onclick="openAuditTimeline('${safePermitId}', '${safeInvId}')">🕒 السجل</button>`;
+    }
+
+    if (isPending || (isInvoiced && req.linkedInvoiceId)) {
+      menuItems.push({ icon: "🕒", label: "سجل التدقيق والعمليات", onClick: () => openAuditTimeline(req.permitId, req.linkedInvoiceId || "") });
+    }
+
     return `
       <tr style="${isCanceled ? "opacity:0.6;" : ""}">
         <td class="code-cell">
           <span class="serial-ltr">${escapeHtml(req.permitId)}</span>
           ${req.linkedInvoiceId ? `<div class="approver-sub">الفاتورة: <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="reprintInvoiceById('${safeInvId}')" style="color:var(--accent-purple);">${escapeHtml(req.linkedInvoiceId)}</a></div>` : ""}
         </td>
+        <td style="text-align:center;">${sourceBadge}</td>
         <td style="text-align:center;">${renderDivisionBadge(req.division)}</td>
         <td style="white-space:nowrap;">${escapeHtml(formatDateTime12h(req.date, req.time))}</td>
         <td>
@@ -56,28 +93,12 @@ function renderSalesBillingRequests() {
         </td>
         <td>${escapeHtml(req.staff)}</td>
         <td style="text-align:center; font-weight:700;">${(req.items || []).length} صنف / ${totalPieces} قطعة</td>
-        <td style="text-align:center;">
-          <span class="qty-badge ${req.sendToFinance === "نعم" ? "qty-info" : "qty-zero"}" style="font-size:11.5px;">
-            ${req.sendToFinance === "نعم" ? "مطلوب التسجيل مالياً" : "غير محدد"}
-          </span>
-        </td>
+        <td style="text-align:center;">${typeCurrCell}</td>
         <td style="text-align:center;">
           <span class="qty-badge ${statusBadgeCls}" style="font-size:11.5px;">${escapeHtml(req.status)}</span>
           ${req.invoicedBy ? `<div class="approver-sub">بواسطة: ${escapeHtml(req.invoicedBy)}</div>` : ""}
         </td>
-        <td style="text-align:center;">
-          <div class="actions-wrap">
-            ${isPending && state.permissions.canCreateInvoices
-              ? `<button type="button" class="btn btn-purple btn-xs" onclick="convertPermitToInvoice('${safePermitId}')">🧾 تحويل إلى فاتورة</button>`
-              : ""
-            }
-            ${isInvoiced && req.linkedInvoiceId
-              ? `<button type="button" class="btn btn-primary btn-xs" onclick="reprintInvoiceById('${safeInvId}')">🖨️ الفاتورة</button>`
-              : ""
-            }
-            <button type="button" class="btn btn-outline btn-xs" onclick="openAuditTimeline('${safePermitId}', '${safeInvId}')">🕒 السجل</button>
-          </div>
-        </td>
+        <td style="text-align:center;">${renderActionMenuCell(primaryBtn, `sreq_${req.permitId}`, menuItems)}</td>
       </tr>
     `;
   }).join("");
@@ -90,57 +111,82 @@ function convertPermitToInvoice(permitId) {
     return;
   }
   if (req.status === "تم إصدار الفاتورة") {
-    showToast(`تم إصدار فاتورة بالفعل لهذا الإذن برقم (${req.linkedInvoiceId}).`, true);
+    showToast(`تم إصدار فاتورة بالفعل لهذا الطلب برقم (${req.linkedInvoiceId}).`, true);
     return;
   }
   if (req.status === "ملغي") {
-    showToast("لا يمكن تحويل إذن تسليم ملغي أو معكوس إلى فاتورة.", true);
+    showToast("لا يمكن تحويل طلب فوترة ملغي أو معكوس إلى فاتورة.", true);
     return;
   }
 
-  if (state.invoiceCart.items.length > 0 && state.invoiceCart.sourcePermitId !== permitId) {
-    if (!confirm(`توجد أصناف حالياً في مسودة الفاتورة؛ هل تريد استبدالها بأصناف إذن التسليم رقم (${permitId})؟`)) {
+  const isFinReq = req.permitId.startsWith("BREQ-") || req.sourceDept === "الإدارة المالية";
+  const sameLink = isFinReq
+    ? (state.invoiceCart.sourceBillingReqId === permitId)
+    : (state.invoiceCart.sourcePermitId === permitId);
+
+  if (state.invoiceCart.items.length > 0 && !sameLink) {
+    if (!confirm(`توجد أصناف حالياً في مسودة الفاتورة؛ هل تريد استبدالها بأصناف الطلب رقم (${permitId})؟`)) {
       return;
     }
   }
 
-  const ratio = state.invoiceCart.defaultRatio || state.settings.defaultRatio || 0.75;
-  const curr  = state.invoiceCart.currency || "EGP";
-  const rate  = state.invoiceCart.usdRate || state.settings.defaultUsdRate || 52;
+  const canSeeCost = Boolean(state.permissions.canSeeCost);
+  const ratio      = state.invoiceCart.defaultRatio || state.settings.defaultRatio || 0.75;
+  const curr       = isFinReq ? ((req.currency || "EGP") === "USD" ? "USD" : "EGP") : (state.invoiceCart.currency || "EGP");
+  const rate       = state.invoiceCart.usdRate || state.settings.defaultUsdRate || 52;
 
   const loadedItems = (req.items || []).map(it => {
     const live      = state.inventoryMap.get(it.code);
-    const costEgp   = live ? (live.costEgp || 0) : 0;
-    const unitPrice = calcAutoUnitPrice(costEgp, ratio, curr, rate);
+    const costEgp   = canSeeCost && live ? (live.costEgp || 0) : 0;
+    const unitPrice = canSeeCost ? calcAutoUnitPrice(costEgp, ratio, curr, rate) : 0;
     return {
       code:        it.code,
       qty:         Number(it.qty) || 1,
       origCost:    costEgp,
       usedCost:    costEgp,
       ratio:       ratio,
-      pricingMode: costEgp > 0 ? "auto" : "manual",
+      pricingMode: (canSeeCost && costEgp > 0) ? "auto" : "manual",
       unitPrice:   unitPrice
     };
   });
 
-  state.invoiceCart.sourcePermitId  = req.permitId;
-  state.invoiceCart.customer        = req.entity || "";
-  state.invoiceCart.sendToWarehouse = true;
-  state.invoiceCart.sendToFinance   = true;
-  state.invoiceCart.notes           = req.notes
-    ? `فاتورة بناءً على إذن التسليم (${req.permitId}) — ${req.notes}`
-    : `فاتورة بناءً على إذن التسليم (${req.permitId})`;
-  state.invoiceCart.items           = loadedItems;
+  if (isFinReq) {
+    state.invoiceCart.sourcePermitId     = "";
+    state.invoiceCart.sourceBillingReqId = req.permitId;
+    state.invoiceCart.invoiceType        = req.invoiceTypeCode || "LOC";
+    state.invoiceCart.currency           = curr;
+    state.invoiceCart.customer           = req.entity || "";
+    state.invoiceCart.sendToWarehouse    = true;
+    state.invoiceCart.sendToFinance      = true;
+    state.invoiceCart.notes              = req.notes
+      ? `فاتورة بناءً على طلب الفوترة المالي (${req.permitId})\n${req.notes}`
+      : `فاتورة بناءً على طلب الفوترة المالي (${req.permitId})`;
+  } else {
+    state.invoiceCart.sourcePermitId     = req.permitId;
+    state.invoiceCart.sourceBillingReqId = "";
+    state.invoiceCart.customer           = req.entity || "";
+    state.invoiceCart.sendToWarehouse    = true;
+    state.invoiceCart.sendToFinance      = true;
+    state.invoiceCart.notes              = req.notes
+      ? `فاتورة بناءً على إذن التسليم (${req.permitId})\n${req.notes}`
+      : `فاتورة بناءً على إذن التسليم (${req.permitId})`;
+  }
+
+  state.invoiceCart.items = loadedItems;
 
   saveInvoiceDraftToStorage();
   restoreInvoiceDraftUI();
   renderInvoiceCart();
   switchTab("invoicing");
-  showToast(`تم تحميل أصناف إذن التسليم (${req.permitId}) جاهزة للتسعير وإصدار الفاتورة.`);
+  showToast(isFinReq
+    ? `تم تحميل أصناف طلب الفوترة المالي (${req.permitId}) جاهزة للتسعير وتوجيهها للمخازن والمالية.`
+    : `تم تحميل أصناف إذن التسليم (${req.permitId}) جاهزة للتسعير وإصدار الفاتورة دون خصم مكرر.`
+  );
 }
 
 function clearSourcePermitLink() {
-  state.invoiceCart.sourcePermitId = "";
+  state.invoiceCart.sourcePermitId     = "";
+  state.invoiceCart.sourceBillingReqId = "";
   saveInvoiceDraftToStorage();
   updateSourcePermitBannerUI();
   onInvRoutingChange();
@@ -153,16 +199,92 @@ function updateSourcePermitBannerUI() {
   const chkWh  = document.getElementById("chkSendWarehouse");
   if (!banner || !txt || !chkWh) return;
 
-  const pid = state.invoiceCart.sourcePermitId;
+  const pid  = state.invoiceCart.sourcePermitId;
+  const brid = state.invoiceCart.sourceBillingReqId;
+
   if (pid) {
-    txt.innerHTML = `🔗 جاري إصدار فاتورة مرتبطة بإذن التسليم المخزني <strong class="serial-ltr">(${escapeHtml(pid)})</strong> — تم التسليم من المخازن مسبقاً ولن يتم خصم الأرصدة مرة أخرى.`;
+    txt.innerHTML        = `🔗 جاري إصدار فاتورة مرتبطة بإذن التسليم المخزني <strong class="serial-ltr">(${escapeHtml(pid)})</strong> — تم التسليم من المخازن مسبقاً ولن يتم خصم الأرصدة مرة أخرى.`;
     banner.style.display = "flex";
     chkWh.checked        = true;
     chkWh.disabled       = true;
+  } else if (brid) {
+    txt.innerHTML        = `📨 جاري إصدار فاتورة بناءً على طلب الفوترة المالي <strong class="serial-ltr">(${escapeHtml(brid)})</strong> — سيتم توجيه الفاتورة للمخازن لاعتماد التسليم وخصم الرصيد، وللإدارة المالية لتسجيلها.`;
+    banner.style.display = "flex";
+    chkWh.disabled       = false;
   } else {
     banner.style.display = "none";
     chkWh.disabled       = false;
   }
+}
+
+function renderSalesPrqIncoming() {
+  const tbody   = document.getElementById("salesPrqIncBody");
+  const summary = document.getElementById("salesPrqIncSummaryText");
+  if (!tbody) return;
+
+  const q         = (document.getElementById("salesPrqIncSearch")?.value || "").trim().toLowerCase();
+  const divFilter = document.getElementById("salesPrqIncDivFilter")?.value || "";
+  const curName   = state.user ? state.user.name : "";
+  const isSales   = state.permissions.department === "SALES";
+
+  const list = (state.priceRequests || []).filter(prq => {
+    if (prq.status !== "بانتظار التسعير") return false;
+    if (isSales && prq.requester === curName) return false;
+    if (divFilter && prq.division !== divFilter) return false;
+    if (q) {
+      const itemsText = (prq.items || []).map(i => `${i.code} ${i.oldCode} ${i.desc}`).join(" ");
+      const hay = `${prq.requestId} ${prq.customer} ${prq.requester} ${prq.notes || ""} ${itemsText}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (summary) summary.textContent = `إجمالي الطلبات المعلّقة: ${list.length} طلب`;
+
+  if (list.length === 0) {
+    tbody.innerHTML = renderEmptyTableRow(
+      9,
+      "🏷️",
+      "لا توجد طلبات أسعار واردة بانتظار التسعير حالياً",
+      "ستظهر هنا تلقائياً جميع طلبات الأسعار الجديدة بمجرد إرسالها لتسعيرها واعتمادها."
+    );
+    return;
+  }
+
+  tbody.innerHTML = list.map(prq => {
+    const safeId      = escapeAttr(prq.requestId);
+    const totalPieces = roundQty((prq.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0));
+
+    const primaryBtn = state.permissions.canPriceRequests
+      ? `<button type="button" class="btn btn-teal btn-xs" onclick="openSalesPrqPricingModal('${safeId}')">💰 تسعير العرض</button>`
+      : `<button type="button" class="btn btn-outline btn-xs" onclick="openSalesPrqPricingModal('${safeId}')">👁️ التفاصيل</button>`;
+
+    const menuItems = [
+      { icon: "📊", label: "تصدير Excel", cls: "item-excel", onClick: () => exportPriceRequestByIdExcel(prq.requestId) },
+      { icon: "🕒", label: "سجل التدقيق والعمليات", onClick: () => openAuditTimeline(prq.requestId, "") }
+    ];
+
+    return `
+      <tr>
+        <td class="code-cell">
+          <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="openSalesPrqPricingModal('${safeId}')" title="انقر لتسعير الطلب">
+            ${escapeHtml(prq.requestId)}
+          </a>
+        </td>
+        <td style="text-align:center;">${renderDivisionBadge(prq.division)}</td>
+        <td style="white-space:nowrap;">${escapeHtml(formatDateTime12h(prq.date, prq.time))}</td>
+        <td>
+          <strong>${escapeHtml(prq.customer)}</strong>
+          ${prq.notes ? `<div class="approver-sub">${escapeHtml(truncateText(prq.notes, 50))}</div>` : ""}
+        </td>
+        <td>${escapeHtml(prq.requester)}</td>
+        <td style="text-align:center; font-weight:700;">${(prq.items || []).length} صنف / ${totalPieces} قطعة</td>
+        <td style="text-align:center;"><span class="qty-badge qty-info" style="font-size:11.5px;">${escapeHtml(prq.currency)}</span></td>
+        <td style="text-align:center;">${renderPriceReqStatusBadge(prq.status, prq.pricedBy, prq.pricedAt, prq.salesNotes)}</td>
+        <td style="text-align:center;">${renderActionMenuCell(primaryBtn, `sprqi_${prq.requestId}`, menuItems)}</td>
+      </tr>
+    `;
+  }).join("");
 }
 
 function renderSalesPriceRequests() {
@@ -171,8 +293,10 @@ function renderSalesPriceRequests() {
   if (!tbody) return;
 
   const q         = (document.getElementById("salesPrqSearch")?.value || "").trim().toLowerCase();
-  const filter    = document.getElementById("salesPrqStatusFilter")?.value || "pending";
+  const filter    = document.getElementById("salesPrqStatusFilter")?.value || "all";
   const divFilter = document.getElementById("salesPrqDivFilter")?.value || "";
+  const curName   = state.user ? state.user.name : "";
+  const isSales   = state.permissions.department === "SALES";
 
   const list = (state.priceRequests || []).filter(prq => {
     if (divFilter && prq.division !== divFilter) return false;
@@ -187,14 +311,14 @@ function renderSalesPriceRequests() {
     return true;
   });
 
-  if (summary) summary.textContent = `إجمالي الطلبات المعروضة: ${list.length} طلب`;
+  if (summary) summary.textContent = `إجمالي العروض والطلبات المعروضة: ${list.length}`;
 
   if (list.length === 0) {
     tbody.innerHTML = renderEmptyTableRow(
       9,
       "🏷️",
-      "لا توجد طلبات أسعار مطابقة لمعايير التصفية الحالية",
-      "ستظهر هنا تلقائياً جميع طلبات الأسعار الواردة من الإدارة المالية لتسعيرها وإعادتها."
+      "لا توجد طلبات أو عروض أسعار مطابقة لمعايير التصفية الحالية",
+      "ستظهر هنا جميع طلبات وعروض الأسعار الموجهة إلى قسمك أو الصادرة منه."
     );
     return;
   }
@@ -205,15 +329,41 @@ function renderSalesPriceRequests() {
     const isPriced    = prq.status === "تم التسعير";
     const isPending   = prq.status === "بانتظار التسعير";
     const sym         = prq.currency === "USD" ? "$" : "EGP";
+    const canPriceRow = !isPriced && state.permissions.canPriceRequests && !(isSales && prq.requester === curName);
 
     const amountCell = isPriced
       ? `<strong class="money-cell" style="color:var(--primary-blue);">${formatMoney(prq.grandTotal)} ${sym}</strong>`
       : `<span class="qty-badge qty-info" style="font-size:11.5px;">${escapeHtml(prq.currency)}</span>`;
 
+    let primaryBtn  = "";
+    const menuItems = [];
+
+    if (canPriceRow) {
+      primaryBtn = `<button type="button" class="btn btn-teal btn-xs" onclick="openSalesPrqPricingModal('${safeId}')">${isPending ? "💰 تسعير العرض" : "🔁 إعادة التسعير"}</button>`;
+    } else if (isPriced) {
+      primaryBtn = `<button type="button" class="btn btn-purple btn-xs" onclick="openPriceReqPrintModalById('${safeId}')">🖨️ معاينة العرض</button>`;
+      menuItems.push({ icon: "💾", label: "حفظ PDF مباشر", onClick: () => { if (typeof savePriceRequestByIdPdf === "function") savePriceRequestByIdPdf(prq.requestId); } });
+      menuItems.push({ icon: "👁️", label: "تفاصيل التسعير", onClick: () => openSalesPrqPricingModal(prq.requestId) });
+    } else {
+      primaryBtn = `<button type="button" class="btn btn-outline btn-xs" onclick="openSalesPrqPricingModal('${safeId}')">👁️ التفاصيل</button>`;
+    }
+
+    if (isPriced && state.permissions.canCreateInvoices) {
+      menuItems.push({ icon: "🧾", label: "تحويل إلى فاتورة", cls: "item-success", onClick: () => convertPriceReqToInvoice(prq.requestId) });
+    }
+    if (state.permissions.canCreatePriceRequests && typeof clonePriceReqToCart === "function") {
+      menuItems.push({ icon: "📋", label: "تكرار الطلب", onClick: () => clonePriceReqToCart(prq.requestId) });
+    }
+    if (state.permissions.canRoutePriceRequests) {
+      menuItems.push({ icon: "🔀", label: "توجيه للأقسام", onClick: () => openRoutePriceReqModal(prq.requestId) });
+    }
+    menuItems.push({ icon: "📊", label: "تصدير Excel", cls: "item-excel", onClick: () => exportPriceRequestByIdExcel(prq.requestId) });
+    menuItems.push({ icon: "🕒", label: "سجل التدقيق والعمليات", onClick: () => openAuditTimeline(prq.requestId, "") });
+
     return `
       <tr>
         <td class="code-cell">
-          <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="${isPriced ? `openPriceReqPrintModalById('${safeId}')` : `openSalesPrqPricingModal('${safeId}')`}" title="${isPriced ? "انقر لمعاينة بيان الأسعار" : "انقر لتسعير الطلب"}">
+          <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="${isPriced ? `openPriceReqPrintModalById('${safeId}')` : `openSalesPrqPricingModal('${safeId}')`}" title="${isPriced ? "انقر لمعاينة عرض الأسعار" : "انقر لعرض التفاصيل"}">
             ${escapeHtml(prq.requestId)}
           </a>
         </td>
@@ -226,57 +376,103 @@ function renderSalesPriceRequests() {
         <td>${escapeHtml(prq.requester)}</td>
         <td style="text-align:center; font-weight:700;">${(prq.items || []).length} صنف / ${totalPieces} قطعة</td>
         <td class="money-cell">${amountCell}</td>
-        <td>${renderPriceReqStatusBadge(prq.status, prq.pricedBy, prq.pricedAt, prq.salesNotes)}</td>
         <td style="text-align:center;">
-          <div class="actions-wrap">
-            ${!isPriced && state.permissions.canPriceRequests
-              ? `<button type="button" class="btn btn-teal btn-xs" onclick="openSalesPrqPricingModal('${safeId}')">${isPending ? "💰 تسعير الطلب" : "🔁 إعادة التسعير"}</button>`
-              : `<button type="button" class="btn btn-outline btn-xs" onclick="openSalesPrqPricingModal('${safeId}')">👁️ التفاصيل</button>`
-            }
-            ${isPriced && state.permissions.canCreateInvoices
-              ? `<button type="button" class="btn btn-primary btn-xs" onclick="convertPriceReqToInvoice('${safeId}')">🧾 تحويل لفاتورة</button>`
-              : ""
-            }
-            ${isPriced ? `<button type="button" class="btn btn-purple btn-xs" onclick="openPriceReqPrintModalById('${safeId}')">🖨️ البيان</button>` : ""}
-            <button type="button" class="btn btn-excel btn-xs" onclick="exportPriceRequestByIdExcel('${safeId}')">📊 Excel</button>
-            <button type="button" class="btn btn-outline btn-xs" onclick="openAuditTimeline('${safeId}', '')">🕒 السجل</button>
-          </div>
+          ${renderPriceReqStatusBadge(prq.status, prq.pricedBy, prq.pricedAt, prq.salesNotes)}
+          ${renderPrqRoutingBadges(prq)}
         </td>
+        <td style="text-align:center;">${renderActionMenuCell(primaryBtn, `sprq_${prq.requestId}`, menuItems)}</td>
       </tr>
     `;
   }).join("");
+}
+
+function openRoutePriceReqModal(requestId) {
+  if (!state.permissions.canRoutePriceRequests) return;
+  const target = (requestId || "").toString().trim();
+  const prq    = (state.priceRequests || []).find(r => (r.requestId || "").trim() === target);
+  if (!prq) return;
+
+  state.pendingRoutePrqId = prq.requestId;
+  hideAlert("routePrqAlert");
+
+  const sym = prq.currency === "USD" ? "$" : "EGP";
+  document.getElementById("routePrqSummary").innerHTML = `
+    <div><strong>رقم عرض الأسعار:</strong> <span class="serial-ltr" style="color:var(--primary-red); font-weight:800;">${escapeHtml(prq.requestId)}</span> ${renderDivisionBadge(prq.division)}</div>
+    <div><strong>الجهة / العميل:</strong> ${escapeHtml(prq.customer)} • <strong>الحالة:</strong> ${escapeHtml(prq.status)}</div>
+    ${prq.status === "تم التسعير" ? `<div><strong>إجمالي عرض الأسعار:</strong> <span class="money-cell" style="font-weight:800;">${formatMoney(prq.grandTotal)} ${sym}</span></div>` : ""}
+  `;
+
+  document.getElementById("chkRoutePrqSales").checked         = (prq.sendToSales   || "نعم") === "نعم";
+  document.getElementById("chkRoutePrqFinance").checked       = (prq.sendToFinance || "نعم") === "نعم";
+  document.getElementById("routePriceReqModal").style.display = "flex";
+}
+
+async function confirmRoutePriceRequest() {
+  if (state.isBusy) return;
+  hideAlert("routePrqAlert");
+  const requestId     = state.pendingRoutePrqId;
+  const sendToSales   = Boolean(document.getElementById("chkRoutePrqSales")?.checked);
+  const sendToFinance = Boolean(document.getElementById("chkRoutePrqFinance")?.checked);
+  if (!requestId) return;
+
+  startSteppedLoader("route");
+  try {
+    const res = await apiPost({
+      action:        "routePriceRequest",
+      userName:      state.user.name,
+      pin:           state.pin,
+      requestId:     requestId,
+      sendToSales:   sendToSales,
+      sendToFinance: sendToFinance
+    });
+    if (!res.ok) {
+      if (res.authError) { closeModal("routePriceReqModal"); handleLogout(false); return; }
+      showAlert("routePrqAlert", res.error || "تعذر تحديث توجيه عرض الأسعار.");
+      return;
+    }
+
+    closeModal("routePriceReqModal");
+    if (res.syncPatch) applyFastSyncPatch(res.syncPatch);
+    else await syncAllData(true);
+    showToast(res.message || "تم تحديث توجيه عرض الأسعار بنجاح.");
+  } catch (err) {
+    showAlert("routePrqAlert", "تعذر الاتصال بالخادم أثناء تحديث التوجيه.");
+  } finally {
+    stopSteppedLoader();
+  }
 }
 
 function convertPriceReqToInvoice(requestId) {
   const target = (requestId || "").toString().trim();
   const prq    = (state.priceRequests || []).find(r => (r.requestId || "").trim() === target);
   if (!prq) {
-    showToast("تعذر العثور على طلب الأسعار المحدد.", true);
+    showToast("تعذر العثور على عرض الأسعار المحدد.", true);
     return;
   }
   if (prq.status !== "تم التسعير") {
-    showToast("يرجى تسعير طلب الأسعار أولاً قبل تحويله إلى فاتورة.", true);
+    showToast("يرجى تسعير عرض الأسعار أولاً قبل تحويله إلى فاتورة.", true);
     return;
   }
   if (state.invoiceCart.items.length > 0) {
-    if (!confirm(`توجد أصناف حالياً في مسودة الفاتورة؛ هل تريد استبدالها بأصناف بيان الأسعار رقم (${prq.requestId})؟`)) {
+    if (!confirm(`توجد أصناف حالياً في مسودة الفاتورة؛ هل تريد استبدالها بأصناف عرض الأسعار رقم (${prq.requestId})؟`)) {
       return;
     }
   }
 
-  const curr     = prq.currency === "USD" ? "USD" : "EGP";
-  const usdRate  = (curr === "USD" && Number(prq.exchangeRate) > 1)
+  const canSeeCost = Boolean(state.permissions.canSeeCost);
+  const curr       = prq.currency === "USD" ? "USD" : "EGP";
+  const usdRate    = (curr === "USD" && Number(prq.exchangeRate) > 1)
     ? Number(prq.exchangeRate)
     : (Number(state.settings.defaultUsdRate) || 52);
-  const defRatio = Number(prq.defaultRatio) || Number(state.settings.defaultRatio) || 0.75;
+  const defRatio   = Number(prq.defaultRatio) || Number(state.settings.defaultRatio) || 0.75;
 
   const loadedItems = (prq.items || []).map(it => {
     const live        = state.inventoryMap.get(it.code);
-    const origCost    = Number(it.origCost) || (live ? (Number(live.costEgp) || 0) : 0);
-    const usedCost    = Number(it.usedCost) || origCost;
+    const origCost    = canSeeCost ? (Number(it.origCost) || (live ? (Number(live.costEgp) || 0) : 0)) : 0;
+    const usedCost    = canSeeCost ? (Number(it.usedCost) || origCost) : 0;
     const ratio       = Number(it.itemRatio) || defRatio;
-    const pricingMode = (it.pricingMode === "يدوي" || it.pricingMode === "manual") ? "manual" : "auto";
-    const unitPrice   = Number(it.unitPrice) || calcAutoUnitPrice(usedCost, ratio, curr, usdRate);
+    const pricingMode = (!canSeeCost || it.pricingMode === "يدوي" || it.pricingMode === "manual") ? "manual" : "auto";
+    const unitPrice   = Number(it.unitPrice) || (canSeeCost ? calcAutoUnitPrice(usedCost, ratio, curr, usdRate) : 0);
 
     return {
       code:        it.code,
@@ -289,33 +485,37 @@ function convertPriceReqToInvoice(requestId) {
     };
   });
 
-  state.invoiceCart.sourcePermitId  = "";
-  state.invoiceCart.customer        = prq.customer || "";
-  state.invoiceCart.currency        = curr;
-  state.invoiceCart.usdRate         = usdRate;
-  state.invoiceCart.defaultRatio    = defRatio;
-  state.invoiceCart.sendToWarehouse = true;
-  state.invoiceCart.sendToFinance   = true;
-  state.invoiceCart.notes           = `فاتورة بناءً على بيان الأسعار (${prq.requestId})`;
-  state.invoiceCart.items           = loadedItems;
+  state.invoiceCart.sourcePermitId     = "";
+  state.invoiceCart.sourceBillingReqId = "";
+  state.invoiceCart.customer           = prq.customer || "";
+  state.invoiceCart.currency           = curr;
+  state.invoiceCart.usdRate            = usdRate;
+  state.invoiceCart.defaultRatio       = defRatio;
+  state.invoiceCart.sendToWarehouse    = true;
+  state.invoiceCart.sendToFinance      = true;
+  state.invoiceCart.notes              = `فاتورة بناءً على عرض الأسعار (${prq.requestId})`;
+  state.invoiceCart.items              = loadedItems;
 
   saveInvoiceDraftToStorage();
   restoreInvoiceDraftUI();
   renderInvoiceCart();
   switchTab("invoicing");
-  showToast(`تم تحميل بنود بيان الأسعار (${prq.requestId}) إلى شاشة إصدار الفاتورة بنجاح.`);
+  showToast(`تم تحميل بنود عرض الأسعار (${prq.requestId}) إلى شاشة إصدار الفاتورة بنجاح.`);
 }
 
 function openSalesPrqPricingModal(requestId) {
   const target = (requestId || "").toString().trim();
   const prq    = (state.priceRequests || []).find(r => (r.requestId || "").trim() === target);
   if (!prq) {
-    showToast("تعذر العثور على طلب الأسعار المطلوب؛ يرجى الضغط على «مزامنة فورية».", true);
+    showToast("تعذر العثور على عرض الأسعار المطلوب؛ يرجى الضغط على «مزامنة فورية».", true);
     return;
   }
 
   hideAlert("salesPrqAlert");
-  const isEditable = (prq.status !== "تم التسعير") && Boolean(state.permissions.canPriceRequests);
+  const curName    = state.user ? state.user.name : "";
+  const isSales    = state.permissions.department === "SALES";
+  const canSeeCost = Boolean(state.permissions.canSeeCost);
+  const isEditable = (prq.status !== "تم التسعير") && Boolean(state.permissions.canPriceRequests) && !(isSales && prq.requester === curName);
   const curr       = prq.currency === "USD" ? "USD" : "EGP";
   const usdRate    = (curr === "USD" && Number(prq.exchangeRate) > 1)
     ? Number(prq.exchangeRate)
@@ -324,20 +524,20 @@ function openSalesPrqPricingModal(requestId) {
 
   const workingItems = (prq.items || []).map(it => {
     const live     = state.inventoryMap.get(it.code);
-    const origCost = Number(it.origCost) || (live ? (Number(live.costEgp) || 0) : 0);
-    const usedCost = Number(it.usedCost) || origCost;
+    const origCost = canSeeCost ? (Number(it.origCost) || (live ? (Number(live.costEgp) || 0) : 0)) : 0;
+    const usedCost = canSeeCost ? (Number(it.usedCost) || origCost) : 0;
     const ratio    = Number(it.itemRatio) || defRatio;
 
-    let pricingMode = (it.pricingMode === "يدوي" || it.pricingMode === "manual") ? "manual" : "auto";
+    let pricingMode = (!canSeeCost || it.pricingMode === "يدوي" || it.pricingMode === "manual") ? "manual" : "auto";
     let unitPrice   = Number(it.unitPrice) || 0;
 
     if (prq.status !== "تم التسعير") {
-      if (usedCost > 0) {
+      if (canSeeCost && usedCost > 0) {
         pricingMode = "auto";
         unitPrice   = calcAutoUnitPrice(usedCost, ratio, curr, usdRate);
       } else {
         pricingMode = "manual";
-        unitPrice   = 0;
+        unitPrice   = Number(it.unitPrice) || 0;
       }
     }
 
@@ -355,28 +555,33 @@ function openSalesPrqPricingModal(requestId) {
   });
 
   state.activeSalesPrq = {
-    requestId:    prq.requestId,
-    date:         prq.date,
-    time:         prq.time,
-    division:     prq.division,
-    customer:     prq.customer,
-    requester:    prq.requester,
-    status:       prq.status,
-    pricedBy:     prq.pricedBy,
-    pricedAt:     prq.pricedAt,
-    notes:        prq.notes,
-    salesNotes:   prq.salesNotes,
-    currency:     curr,
-    usdRate:      usdRate,
-    defaultRatio: defRatio,
-    isEditable:   isEditable,
-    items:        workingItems
+    requestId:     prq.requestId,
+    date:          prq.date,
+    time:          prq.time,
+    division:      prq.division,
+    customer:      prq.customer,
+    requester:     prq.requester,
+    status:        prq.status,
+    pricedBy:      prq.pricedBy,
+    pricedAt:      prq.pricedAt,
+    notes:         prq.notes,
+    salesNotes:    prq.salesNotes,
+    sendToSales:   prq.sendToSales || "نعم",
+    sendToFinance: prq.sendToFinance || "نعم",
+    validityDays:  Number(prq.validityDays) || 0,
+    salutation:    prq.salutation === "السيد" ? "السيد" : "السادة",
+    openingText:   prq.openingText || DEFAULT_PRQ_OPENING_TEXT,
+    currency:      curr,
+    usdRate:       usdRate,
+    defaultRatio:  defRatio,
+    isEditable:    isEditable,
+    items:         workingItems
   };
 
   document.getElementById("salesPrqMetaSummary").innerHTML = `
     <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:center;">
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        <strong>رقم الطلب:</strong>
+        <strong>رقم عرض الأسعار:</strong>
         <span class="serial-ltr" style="color:var(--primary-red); font-weight:800;">${escapeHtml(prq.requestId)}</span>
         ${renderDivisionBadge(prq.division)}
       </div>
@@ -387,8 +592,8 @@ function openSalesPrqPricingModal(requestId) {
       • <strong>مقدم الطلب:</strong> ${escapeHtml(prq.requester)}
       • <strong>الحالة:</strong> ${escapeHtml(prq.status)}
     </div>
-    ${prq.notes ? `<div style="margin-top:4px; color:var(--text-muted);"><strong>ملاحظات الإدارة المالية:</strong> ${escapeHtml(prq.notes)}</div>` : ""}
-    ${prq.pricedBy ? `<div style="margin-top:4px; color:var(--success);"><strong>المسعّر:</strong> ${escapeHtml(prq.pricedBy)} (${escapeHtml(formatStamp12h(prq.pricedAt || ""))})</div>` : ""}
+    ${prq.notes ? `<div style="margin-top:4px; color:var(--text-muted);"><strong>ملاحظات مقدم الطلب:</strong> ${escapeHtml(prq.notes)}</div>` : ""}
+    ${prq.pricedBy ? `<div style="margin-top:4px; color:var(--success);"><strong>المسعّر / المُصدر:</strong> ${escapeHtml(prq.pricedBy)} (${escapeHtml(formatStamp12h(prq.pricedAt || ""))})</div>` : ""}
   `;
 
   document.getElementById("salesPrqUsdRateInput").value        = usdRate;
@@ -398,6 +603,32 @@ function openSalesPrqPricingModal(requestId) {
   document.getElementById("salesPrqControlsBar").style.display = isEditable ? "grid" : "none";
   document.getElementById("btnSalesPrqApprove").style.display  = isEditable ? "inline-flex" : "none";
   document.getElementById("btnSalesPrqReject").style.display   = isEditable ? "inline-flex" : "none";
+
+  const salEl  = document.getElementById("salesPrqSalutation");
+  const valEl  = document.getElementById("salesPrqValidityInput");
+  const openEl = document.getElementById("salesPrqOpeningText");
+  if (salEl)  { salEl.value  = state.activeSalesPrq.salutation;   salEl.disabled  = !isEditable; }
+  if (valEl)  { valEl.value  = state.activeSalesPrq.validityDays; valEl.disabled  = !isEditable; }
+  if (openEl) { openEl.value = state.activeSalesPrq.openingText;  openEl.disabled = !isEditable; }
+
+  const ratioWrap = document.getElementById("salesPrqRatioWrap");
+  const thCost    = document.getElementById("thSalesPrqCost");
+  const thRatio   = document.getElementById("thSalesPrqRatio");
+  const costCard  = document.getElementById("salesPrqCostCard");
+  if (ratioWrap) ratioWrap.style.display = canSeeCost ? "block" : "none";
+  if (thCost)    thCost.style.display    = canSeeCost ? "table-cell" : "none";
+  if (thRatio)   thRatio.style.display   = canSeeCost ? "table-cell" : "none";
+  if (costCard)  costCard.style.display  = canSeeCost ? "block" : "none";
+
+  const adminRouteWrap = document.getElementById("salesPrqAdminRouteWrap");
+  if (adminRouteWrap) {
+    const showAdminRoute = isEditable && Boolean(state.permissions.canRoutePriceRequests);
+    adminRouteWrap.style.display = showAdminRoute ? "block" : "none";
+    if (showAdminRoute) {
+      document.getElementById("chkSalesPrqRouteSales").checked   = (prq.sendToSales   || "نعم") === "نعم";
+      document.getElementById("chkSalesPrqRouteFinance").checked = (prq.sendToFinance || "نعم") === "نعم";
+    }
+  }
 
   highlightSalesPrqRatioButtons(defRatio);
   syncSalesPrqCurrencyUI();
@@ -419,14 +650,15 @@ function setSalesPrqCurrency(newCurr) {
   const ctx = state.activeSalesPrq;
   if (!ctx || !ctx.isEditable) return;
 
-  const oldCurr = ctx.currency;
-  const rate    = Number(ctx.usdRate) || 52;
-  ctx.currency  = newCurr === "USD" ? "USD" : "EGP";
+  const canSeeCost = Boolean(state.permissions.canSeeCost);
+  const oldCurr    = ctx.currency;
+  const rate       = Number(ctx.usdRate) || 52;
+  ctx.currency     = newCurr === "USD" ? "USD" : "EGP";
   syncSalesPrqCurrencyUI();
 
   if (oldCurr !== ctx.currency) {
     ctx.items.forEach(it => {
-      if (it.pricingMode === "auto") {
+      if (canSeeCost && it.pricingMode === "auto") {
         it.unitPrice = calcAutoUnitPrice(it.usedCost, it.ratio, ctx.currency, rate);
       } else if (rate > 0 && it.unitPrice > 0) {
         it.unitPrice = (ctx.currency === "USD")
@@ -445,7 +677,7 @@ function onSalesPrqUsdRateChange() {
   const rate  = Number(document.getElementById("salesPrqUsdRateInput").value);
   ctx.usdRate = (!isNaN(rate) && rate > 0) ? rate : (state.settings.defaultUsdRate || 52);
 
-  if (ctx.currency === "USD") {
+  if (ctx.currency === "USD" && state.permissions.canSeeCost) {
     ctx.items.forEach(it => {
       if (it.pricingMode === "auto") {
         it.unitPrice = calcAutoUnitPrice(it.usedCost, it.ratio, "USD", ctx.usdRate);
@@ -457,7 +689,7 @@ function onSalesPrqUsdRateChange() {
 
 function setSalesPrqDefaultRatio(val) {
   const ctx = state.activeSalesPrq;
-  if (!ctx || !ctx.isEditable) return;
+  if (!ctx || !ctx.isEditable || !state.permissions.canSeeCost) return;
   const r = Number(val);
   if (isNaN(r) || r <= 0) return;
 
@@ -469,7 +701,7 @@ function setSalesPrqDefaultRatio(val) {
 
 function onSalesPrqCustomRatioInput() {
   const ctx = state.activeSalesPrq;
-  if (!ctx || !ctx.isEditable) return;
+  if (!ctx || !ctx.isEditable || !state.permissions.canSeeCost) return;
   const r = Number(document.getElementById("salesPrqCustomRatioInput").value);
   if (isNaN(r) || r <= 0) return;
 
@@ -508,12 +740,12 @@ function updateSalesPrqRowField(code, field, rawVal) {
   if (field === "qty") {
     if (isNaN(val) || val <= 0) { renderSalesPrqModalItems(); return; }
     row.qty = roundQty(val);
-  } else if (field === "usedCost") {
+  } else if (field === "usedCost" && state.permissions.canSeeCost) {
     if (isNaN(val) || val < 0) { renderSalesPrqModalItems(); return; }
     row.usedCost    = roundMoney(val);
     row.pricingMode = "auto";
     row.unitPrice   = calcAutoUnitPrice(row.usedCost, row.ratio, ctx.currency, ctx.usdRate);
-  } else if (field === "ratio") {
+  } else if (field === "ratio" && state.permissions.canSeeCost) {
     if (isNaN(val) || val <= 0 || val > 2) { renderSalesPrqModalItems(); return; }
     row.ratio       = val;
     row.pricingMode = "auto";
@@ -529,7 +761,7 @@ function updateSalesPrqRowField(code, field, rawVal) {
 
 function resetSalesPrqRowToAuto(code) {
   const ctx = state.activeSalesPrq;
-  if (!ctx || !ctx.isEditable) return;
+  if (!ctx || !ctx.isEditable || !state.permissions.canSeeCost) return;
   const row = ctx.items.find(it => it.code === code);
   if (!row) return;
 
@@ -544,16 +776,27 @@ function renderSalesPrqModalItems() {
   const tbody = document.getElementById("salesPrqItemsBody");
   if (!ctx || !tbody) return;
 
-  const curr = ctx.currency || "EGP";
-  const rate = Number(ctx.usdRate) || 52;
-  const dis  = ctx.isEditable ? "" : "disabled";
+  const canSeeCost = Boolean(state.permissions.canSeeCost);
+  const curr       = ctx.currency || "EGP";
+  const rate       = Number(ctx.usdRate) || 52;
+  const dis        = ctx.isEditable ? "" : "disabled";
 
   tbody.innerHTML = ctx.items.map(it => {
     const safeCode     = escapeAttr(it.code);
     const lineTotal    = roundMoney(it.unitPrice * it.qty);
     const unitPriceEgp = (curr === "USD") ? (it.unitPrice * rate) : it.unitPrice;
-    const isBelowCost  = it.usedCost > 0 && it.unitPrice > 0 && unitPriceEgp < it.usedCost;
+    const isBelowCost  = canSeeCost && it.usedCost > 0 && it.unitPrice > 0 && unitPriceEgp < it.usedCost;
     const needsPrice   = ctx.isEditable && (!it.unitPrice || it.unitPrice <= 0);
+
+    const costCells = canSeeCost ? `
+      <td style="text-align:center;">
+        <input type="number" class="num-input-inline" value="${it.usedCost}" min="0" step="any" ${dis} onchange="updateSalesPrqRowField('${safeCode}', 'usedCost', this.value)">
+        ${it.origCost !== it.usedCost ? `<div style="font-size:10.5px; color:var(--warning); font-weight:700;">الأصل: ${formatMoney(it.origCost)}</div>` : ""}
+      </td>
+      <td style="text-align:center;">
+        <input type="number" class="qty-input-inline" value="${it.ratio}" min="0.05" max="2" step="0.01" ${dis} onchange="updateSalesPrqRowField('${safeCode}', 'ratio', this.value)">
+      </td>
+    ` : "";
 
     return `
       <tr style="${needsPrice ? "background:#fffbeb;" : ""}">
@@ -563,22 +806,16 @@ function renderSalesPrqModalItems() {
         <td style="text-align:center;">
           <input type="number" class="qty-input-inline" value="${it.qty}" min="1" step="any" ${dis} onchange="updateSalesPrqRowField('${safeCode}', 'qty', this.value)">
         </td>
-        <td style="text-align:center;">
-          <input type="number" class="num-input-inline" value="${it.usedCost}" min="0" step="any" ${dis} onchange="updateSalesPrqRowField('${safeCode}', 'usedCost', this.value)">
-          ${it.origCost !== it.usedCost ? `<div style="font-size:10.5px; color:var(--warning); font-weight:700;">الأصل: ${formatMoney(it.origCost)}</div>` : ""}
-        </td>
-        <td style="text-align:center;">
-          <input type="number" class="qty-input-inline" value="${it.ratio}" min="0.05" max="2" step="0.01" ${dis} onchange="updateSalesPrqRowField('${safeCode}', 'ratio', this.value)">
-        </td>
+        ${costCells}
         <td style="text-align:center;">
           <input type="number" class="num-input-inline" style="${isBelowCost || needsPrice ? "border-color:var(--danger); background:#fef2f2;" : ""}" value="${it.unitPrice}" min="0.01" step="any" ${dis} onchange="updateSalesPrqRowField('${safeCode}', 'unitPrice', this.value)">
-          ${it.pricingMode === "manual" && ctx.isEditable ? `
+          ${canSeeCost && it.pricingMode === "manual" && ctx.isEditable ? `
             <div>
               <span class="manual-tag">يدوي <button type="button" style="border:none; background:none; color:var(--primary-red); cursor:pointer; font-weight:800; padding:0;" title="استعادة التسعير التلقائي" onclick="resetSalesPrqRowToAuto('${safeCode}')">↺</button></span>
             </div>
           ` : ""}
           ${isBelowCost ? `<div class="loss-warn">⚠️ أقل من التكلفة</div>` : ""}
-          ${needsPrice ? `<div class="loss-warn">أدخل السعر أو التكلفة</div>` : ""}
+          ${needsPrice ? `<div class="loss-warn">${canSeeCost ? "أدخل السعر أو التكلفة" : "أدخل سعر البيع"}</div>` : ""}
         </td>
         <td class="money-cell" style="font-weight:800; color:var(--primary-blue);">${formatMoney(lineTotal)}</td>
       </tr>
@@ -609,7 +846,8 @@ function renderSalesPrqModalTotals() {
   totalCostEgp = roundMoney(totalCostEgp);
 
   document.getElementById("salesPrqSumCount").textContent = `${ctx.items.length} صنف / ${roundQty(totalQty)} قطعة`;
-  document.getElementById("salesPrqSumCost").textContent  = `${formatMoney(totalCostEgp)} EGP`;
+  const costEl = document.getElementById("salesPrqSumCost");
+  if (costEl) costEl.textContent = `${formatMoney(totalCostEgp)} EGP`;
   document.getElementById("salesPrqSumFinal").textContent = `${formatMoney(grandTotal)} ${sym}`;
 }
 
@@ -619,31 +857,38 @@ async function submitSalesPriceDecision(decision) {
   if (!ctx || !ctx.isEditable) return;
   hideAlert("salesPrqAlert");
 
-  const salesNotes = (document.getElementById("salesPrqNotes")?.value || "").trim();
+  const salesNotes   = (document.getElementById("salesPrqNotes")?.value || "").trim();
+  const canRoute     = Boolean(state.permissions.canRoutePriceRequests);
+  const toSales      = canRoute ? Boolean(document.getElementById("chkSalesPrqRouteSales")?.checked) : undefined;
+  const toFinance    = canRoute ? Boolean(document.getElementById("chkSalesPrqRouteFinance")?.checked) : undefined;
+  const salutation   = document.getElementById("salesPrqSalutation")?.value || "السادة";
+  const rawValDays   = Math.floor(Number(document.getElementById("salesPrqValidityInput")?.value));
+  const validityDays = (!isNaN(rawValDays) && rawValDays > 0) ? Math.min(3650, rawValDays) : 0;
+  const openingText  = (document.getElementById("salesPrqOpeningText")?.value || "").trim() || DEFAULT_PRQ_OPENING_TEXT;
 
   if (decision === "reject") {
     if (!salesNotes) {
       showAlert("salesPrqAlert", "يرجى توضيح سبب رفض طلب الأسعار قبل حفظ القرار.");
       return;
     }
-    if (!confirm(`تأكيد رفض طلب الأسعار رقم (${ctx.requestId}) وإخطار الإدارة المالية بالسبب؟`)) return;
+    if (!confirm(`تأكيد رفض طلب عرض الأسعار رقم (${ctx.requestId}) وتوثيق السبب؟`)) return;
   } else {
     for (let it of ctx.items) {
       if (!it.unitPrice || it.unitPrice <= 0) {
-        showAlert("salesPrqAlert", `سعر البيع للمنتج (${it.code}) غير محدد؛ يرجى إدخال التكلفة أو سعر البيع يدوياً قبل الاعتماد.`);
+        showAlert("salesPrqAlert", `سعر البيع للمنتج (${it.code}) غير محدد؛ يرجى إدخال سعر البيع قبل الاعتماد.`);
         return;
       }
     }
     const sym   = ctx.currency === "USD" ? "$" : "EGP";
     const total = roundMoney(ctx.items.reduce((s, it) => s + roundMoney(it.unitPrice * it.qty), 0));
-    if (!confirm(`تأكيد اعتماد الأسعار لطلب رقم (${ctx.requestId}) للجهة "${ctx.customer}"؟\n• إجمالي سعر البيع النهائي: ${formatMoney(total)} ${sym}\n• سيتم إشعار الإدارة المالية فوراً بأسعار البيع فقط.`)) {
+    if (!confirm(`تأكيد اعتماد عرض الأسعار رقم (${ctx.requestId}) للجهة "${ctx.customer}"؟\n• إجمالي سعر البيع النهائي: ${formatMoney(total)} ${sym}`)) {
       return;
     }
   }
 
   startSteppedLoader("priceDecision");
   try {
-    const res = await apiPost({
+    const reqBody = {
       action:       "decidePriceRequest",
       userName:     state.user.name,
       pin:          state.pin,
@@ -653,15 +898,24 @@ async function submitSalesPriceDecision(decision) {
       currency:     ctx.currency,
       exchangeRate: ctx.currency === "USD" ? Number(ctx.usdRate) : 1,
       defaultRatio: Number(ctx.defaultRatio),
+      validityDays: validityDays,
+      salutation:   salutation,
+      openingText:  openingText,
       items:        ctx.items.map(it => ({
         code:        it.code,
         qty:         it.qty,
         usedCost:    it.usedCost,
         ratio:       it.ratio,
-        pricingMode: it.pricingMode,
+        pricingMode: state.permissions.canSeeCost ? it.pricingMode : "manual",
         unitPrice:   it.unitPrice
       }))
-    });
+    };
+    if (canRoute) {
+      reqBody.sendToSales   = toSales;
+      reqBody.sendToFinance = toFinance;
+    }
+
+    const res = await apiPost(reqBody);
 
     if (!res.ok) {
       if (res.authError) { closeModal("salesPrqPricingModal"); handleLogout(false); return; }
@@ -742,8 +996,9 @@ function quickAddToInvoice(code) {
 }
 
 function setInvCurrency(newCurr) {
-  const oldCurr = state.invoiceCart.currency || "EGP";
-  const rate    = Number(state.invoiceCart.usdRate) || Number(state.settings.defaultUsdRate) || 52;
+  const canSeeCost = Boolean(state.permissions.canSeeCost);
+  const oldCurr    = state.invoiceCart.currency || "EGP";
+  const rate       = Number(state.invoiceCart.usdRate) || Number(state.settings.defaultUsdRate) || 52;
   state.invoiceCart.currency = newCurr;
 
   document.getElementById("btnCurrEGP").classList.toggle("active", newCurr === "EGP");
@@ -753,9 +1008,9 @@ function setInvCurrency(newCurr) {
 
   if (oldCurr !== newCurr) {
     state.invoiceCart.items.forEach(it => {
-      if (it.pricingMode === "auto") {
+      if (canSeeCost && it.pricingMode === "auto") {
         it.unitPrice = calcAutoUnitPrice(it.usedCost, it.ratio, newCurr, rate);
-      } else if (rate > 0) {
+      } else if (rate > 0 && it.unitPrice > 0) {
         it.unitPrice = (newCurr === "USD")
           ? roundMoney(it.unitPrice / rate)
           : roundMoney(it.unitPrice * rate);
@@ -771,7 +1026,7 @@ function onInvUsdRateChange() {
   const rate = Number(document.getElementById("invUsdRateInput").value);
   state.invoiceCart.usdRate = (!isNaN(rate) && rate > 0) ? rate : (state.settings.defaultUsdRate || 52);
 
-  if (state.invoiceCart.currency === "USD") {
+  if (state.invoiceCart.currency === "USD" && state.permissions.canSeeCost) {
     state.invoiceCart.items.forEach(it => {
       if (it.pricingMode === "auto") {
         it.unitPrice = calcAutoUnitPrice(it.usedCost, it.ratio, "USD", state.invoiceCart.usdRate);
@@ -783,6 +1038,7 @@ function onInvUsdRateChange() {
 }
 
 function setInvDefaultRatio(val) {
+  if (!state.permissions.canSeeCost) return;
   const r = Number(val);
   if (isNaN(r) || r <= 0) return;
   state.invoiceCart.defaultRatio = r;
@@ -792,6 +1048,7 @@ function setInvDefaultRatio(val) {
 }
 
 function onInvCustomRatioInput() {
+  if (!state.permissions.canSeeCost) return;
   const r = Number(document.getElementById("invCustomRatioInput").value);
   if (isNaN(r) || r <= 0) return;
   state.invoiceCart.defaultRatio = r;
@@ -806,6 +1063,7 @@ function highlightRatioButtons(r) {
 }
 
 function applyDefaultRatioToAutoItems(r) {
+  if (!state.permissions.canSeeCost) return;
   state.invoiceCart.items.forEach(it => {
     if (it.pricingMode === "auto") {
       it.ratio     = r;
@@ -855,8 +1113,9 @@ function onInvRoutingChange() {
 }
 
 function searchInvoiceItems() {
-  const rawQ   = (document.getElementById("invItemSearch").value || "").trim().toLowerCase();
-  const listEl = document.getElementById("invAcList");
+  const rawQ       = (document.getElementById("invItemSearch").value || "").trim().toLowerCase();
+  const listEl     = document.getElementById("invAcList");
+  const canSeeCost = Boolean(state.permissions.canSeeCost);
   if (!rawQ) { listEl.style.display = "none"; return; }
 
   const tokens  = rawQ.split(/\s+/).filter(Boolean);
@@ -875,13 +1134,15 @@ function searchInvoiceItems() {
   } else {
     listEl.innerHTML = matches.map(it => {
       const safeCode = escapeAttr(it.code);
-      const costText = it.costEgp > 0 ? `التكلفة: ${formatMoney(it.costEgp)} EGP` : "غير مسعر";
+      const costPart = canSeeCost
+        ? ` | <strong>${it.costEgp > 0 ? `التكلفة: ${formatMoney(it.costEgp)} EGP` : "غير مسعر"}</strong>`
+        : "";
       return `
         <div class="ac-item" onclick="selectInvoiceItem('${safeCode}')">
           <div style="flex:1;">
             <div>
               <strong style="color:var(--primary-blue);">${escapeHtml(it.code)}</strong>
-              <span class="ac-meta"> | قديم: ${escapeHtml(it.oldCode)} | <strong>${costText}</strong></span>
+              <span class="ac-meta"> | قديم: ${escapeHtml(it.oldCode)}${costPart}</span>
               ${renderDivisionBadge(it.division)}
             </div>
             <div class="ac-desc">${escapeHtml(truncateText(it.desc, 95))}</div>
@@ -916,19 +1177,28 @@ function selectInvoiceItem(code) {
   const item = state.inventoryMap.get(code);
   if (!item) return;
 
+  const canSeeCost       = Boolean(state.permissions.canSeeCost);
   state.selectedItem.INV = item;
-  document.getElementById("invAcList").style.display      = "none";
-  document.getElementById("invItemSearch").value          = "";
-  document.getElementById("invSelCode").textContent       = `كود المنتج: ${item.code}`;
-  document.getElementById("invSelOldCode").textContent    = ` (قديم: ${item.oldCode})`;
-  document.getElementById("invSelCostBadge").textContent  = item.costEgp > 0
-    ? `التكلفة المسجلة: ${formatMoney(item.costEgp)} EGP`
-    : "غير مسعر (التكلفة: 0)";
+  document.getElementById("invAcList").style.display   = "none";
+  document.getElementById("invItemSearch").value       = "";
+  document.getElementById("invSelCode").textContent    = `كود المنتج: ${item.code}`;
+  document.getElementById("invSelOldCode").textContent = ` (قديم: ${item.oldCode})`;
+
+  const costBadge = document.getElementById("invSelCostBadge");
+  const costWrap  = document.getElementById("invSelCostWrap");
+  if (costBadge) {
+    costBadge.style.display = canSeeCost ? "inline-block" : "none";
+    costBadge.textContent   = item.costEgp > 0
+      ? `التكلفة المسجلة: ${formatMoney(item.costEgp)} EGP`
+      : "غير مسعر (التكلفة: 0)";
+  }
+  if (costWrap) costWrap.style.display = canSeeCost ? "block" : "none";
+
   document.getElementById("invSelAvail").textContent      = `المتاح: ${item.qty}`;
   document.getElementById("invSelAvail").className        = `qty-badge ${item.qty > 0 ? "qty-ok" : "qty-zero"}`;
   document.getElementById("invSelDesc").textContent       = item.desc;
   document.getElementById("invSelQty").value              = 1;
-  document.getElementById("invSelCostInput").value        = item.costEgp > 0 ? item.costEgp : "";
+  document.getElementById("invSelCostInput").value        = (canSeeCost && item.costEgp > 0) ? item.costEgp : "";
   document.getElementById("invSelectedBox").style.display = "block";
 }
 
@@ -939,12 +1209,15 @@ function addDirectItemToInvoiceCart(code, qty, rawCost) {
   const numQty = Number(qty);
   if (isNaN(numQty) || numQty <= 0) return "يرجى إدخال كمية صحيحة أكبر من صفر.";
 
-  const usedCost = (rawCost !== undefined && rawCost !== null && rawCost !== "" && !isNaN(Number(rawCost)) && Number(rawCost) >= 0)
-    ? roundMoney(Number(rawCost))
-    : (item.costEgp || 0);
+  const canSeeCost = Boolean(state.permissions.canSeeCost);
+  const usedCost   = canSeeCost
+    ? ((rawCost !== undefined && rawCost !== null && rawCost !== "" && !isNaN(Number(rawCost)) && Number(rawCost) >= 0)
+        ? roundMoney(Number(rawCost))
+        : (item.costEgp || 0))
+    : 0;
 
   const ratio     = state.invoiceCart.defaultRatio || 0.75;
-  const unitPrice = calcAutoUnitPrice(usedCost, ratio, state.invoiceCart.currency, state.invoiceCart.usdRate);
+  const unitPrice = canSeeCost ? calcAutoUnitPrice(usedCost, ratio, state.invoiceCart.currency, state.invoiceCart.usdRate) : 0;
 
   const existing = state.invoiceCart.items.find(c => c.code === item.code);
   const newQty   = roundQty((existing ? existing.qty : 0) + numQty);
@@ -955,7 +1228,7 @@ function addDirectItemToInvoiceCart(code, qty, rawCost) {
 
   if (existing) {
     existing.qty = newQty;
-    if (usedCost !== existing.usedCost) {
+    if (canSeeCost && usedCost !== existing.usedCost) {
       existing.usedCost = usedCost;
       if (existing.pricingMode === "auto") {
         existing.unitPrice = calcAutoUnitPrice(usedCost, existing.ratio, state.invoiceCart.currency, state.invoiceCart.usdRate);
@@ -965,10 +1238,10 @@ function addDirectItemToInvoiceCart(code, qty, rawCost) {
     state.invoiceCart.items.push({
       code:        item.code,
       qty:         newQty,
-      origCost:    item.costEgp || 0,
+      origCost:    canSeeCost ? (item.costEgp || 0) : 0,
       usedCost:    usedCost,
       ratio:       ratio,
-      pricingMode: usedCost > 0 ? "auto" : "manual",
+      pricingMode: (canSeeCost && usedCost > 0) ? "auto" : "manual",
       unitPrice:   unitPrice
     });
   }
@@ -984,7 +1257,7 @@ function addItemToInvoiceCart() {
   if (!item) return;
 
   const qty     = Number(document.getElementById("invSelQty").value);
-  const rawCost = document.getElementById("invSelCostInput").value;
+  const rawCost = state.permissions.canSeeCost ? document.getElementById("invSelCostInput").value : "";
   const errMsg  = addDirectItemToInvoiceCart(item.code, qty, rawCost);
   if (errMsg) {
     showAlert("invCreateAlert", errMsg);
@@ -997,6 +1270,7 @@ function addItemToInvoiceCart() {
 }
 
 function addBulkItemsToInvoiceCart(itemsList) {
+  const canSeeCost = Boolean(state.permissions.canSeeCost);
   const ratio      = state.invoiceCart.defaultRatio || 0.75;
   const curr       = state.invoiceCart.currency || "EGP";
   const rate       = state.invoiceCart.usdRate || 52;
@@ -1016,8 +1290,8 @@ function addBulkItemsToInvoiceCart(itemsList) {
       return;
     }
 
-    const usedCost  = live.costEgp || 0;
-    const unitPrice = calcAutoUnitPrice(usedCost, ratio, curr, rate);
+    const usedCost  = canSeeCost ? (live.costEgp || 0) : 0;
+    const unitPrice = canSeeCost ? calcAutoUnitPrice(usedCost, ratio, curr, rate) : 0;
 
     if (existing) {
       existing.qty = newQty;
@@ -1028,7 +1302,7 @@ function addBulkItemsToInvoiceCart(itemsList) {
         origCost:    usedCost,
         usedCost:    usedCost,
         ratio:       ratio,
-        pricingMode: usedCost > 0 ? "auto" : "manual",
+        pricingMode: (canSeeCost && usedCost > 0) ? "auto" : "manual",
         unitPrice:   unitPrice
       });
     }
@@ -1054,12 +1328,12 @@ function updateInvRowField(code, field, rawVal) {
       showAlert("invCreateAlert", `الكمية (${val}) تتجاوز الرصيد المتاح بالمخزن (${live.qty}) للمنتج (${code}).`);
     }
     row.qty = roundQty(val);
-  } else if (field === "usedCost") {
+  } else if (field === "usedCost" && state.permissions.canSeeCost) {
     if (isNaN(val) || val < 0) { renderInvoiceCart(); return; }
     row.usedCost    = roundMoney(val);
     row.pricingMode = "auto";
     row.unitPrice   = calcAutoUnitPrice(row.usedCost, row.ratio, state.invoiceCart.currency, state.invoiceCart.usdRate);
-  } else if (field === "ratio") {
+  } else if (field === "ratio" && state.permissions.canSeeCost) {
     if (isNaN(val) || val <= 0 || val > 2) { renderInvoiceCart(); return; }
     row.ratio       = val;
     row.pricingMode = "auto";
@@ -1075,6 +1349,7 @@ function updateInvRowField(code, field, rawVal) {
 }
 
 function resetInvRowToAuto(code) {
+  if (!state.permissions.canSeeCost) return;
   const row = state.invoiceCart.items.find(c => c.code === code);
   if (!row) return;
   row.pricingMode = "auto";
@@ -1091,10 +1366,11 @@ function removeInvRow(code) {
 }
 
 function clearInvoiceCart() {
-  if (state.invoiceCart.items.length === 0 && !state.invoiceCart.sourcePermitId) return;
+  if (state.invoiceCart.items.length === 0 && !state.invoiceCart.sourcePermitId && !state.invoiceCart.sourceBillingReqId) return;
   if (!confirm("هل ترغب في تفريغ جميع الأصناف من مسودة الفاتورة الحالية؟")) return;
-  state.invoiceCart.items          = [];
-  state.invoiceCart.sourcePermitId = "";
+  state.invoiceCart.items              = [];
+  state.invoiceCart.sourcePermitId     = "";
+  state.invoiceCart.sourceBillingReqId = "";
   saveInvoiceDraftToStorage();
   updateSourcePermitBannerUI();
   onInvRoutingChange();
@@ -1106,13 +1382,15 @@ function renderInvoiceCart() {
   const tbody = document.getElementById("invCartBody");
   if (!tbody) return;
 
+  const canSeeCost   = Boolean(state.permissions.canSeeCost);
   const curr         = cart.currency || "EGP";
   const rate         = Number(cart.usdRate) || 52;
   const isFromPermit = Boolean(cart.sourcePermitId);
+  const colSpan      = canSeeCost ? 9 : 7;
 
   if (cart.items.length === 0) {
     tbody.innerHTML = renderEmptyTableRow(
-      9,
+      colSpan,
       "🧾",
       "سلة الفاتورة فارغة حالياً",
       "ابحث عن منتج بالأعلى بالكود الجديد أو القديم أو الوصف، أو استخدم زري «إضافة كود» أو «إضافة مجموعة أكواد»."
@@ -1124,7 +1402,18 @@ function renderInvoiceCart() {
       const lineTotal    = roundMoney(it.unitPrice * it.qty);
       const overStock    = !isFromPermit && cart.sendToWarehouse && it.qty > live.qty;
       const unitPriceEgp = (curr === "USD") ? (it.unitPrice * rate) : it.unitPrice;
-      const isBelowCost  = it.usedCost > 0 && unitPriceEgp < it.usedCost;
+      const isBelowCost  = canSeeCost && it.usedCost > 0 && unitPriceEgp < it.usedCost;
+      const needsPrice   = !it.unitPrice || it.unitPrice <= 0;
+
+      const costCols = canSeeCost ? `
+        <td style="text-align:center;">
+          <input type="number" class="num-input-inline" value="${it.usedCost}" min="0" step="any" onchange="updateInvRowField('${safeCode}', 'usedCost', this.value)">
+          ${it.origCost !== it.usedCost ? `<div style="font-size:10.5px; color:var(--warning); font-weight:700;">الأصل: ${formatMoney(it.origCost)}</div>` : ""}
+        </td>
+        <td style="text-align:center;">
+          <input type="number" class="qty-input-inline" value="${it.ratio}" min="0.05" max="2" step="0.01" onchange="updateInvRowField('${safeCode}', 'ratio', this.value)">
+        </td>
+      ` : "";
 
       return `
         <tr style="${overStock ? "background:#fef2f2;" : ""}">
@@ -1135,21 +1424,16 @@ function renderInvoiceCart() {
             <input type="number" class="qty-input-inline" value="${it.qty}" min="1" step="any" onchange="updateInvRowField('${safeCode}', 'qty', this.value)">
             ${overStock ? `<div class="loss-warn">أكبر من المتاح</div>` : ""}
           </td>
+          ${costCols}
           <td style="text-align:center;">
-            <input type="number" class="num-input-inline" value="${it.usedCost}" min="0" step="any" onchange="updateInvRowField('${safeCode}', 'usedCost', this.value)">
-            ${it.origCost !== it.usedCost ? `<div style="font-size:10.5px; color:var(--warning); font-weight:700;">الأصل: ${formatMoney(it.origCost)}</div>` : ""}
-          </td>
-          <td style="text-align:center;">
-            <input type="number" class="qty-input-inline" value="${it.ratio}" min="0.05" max="2" step="0.01" onchange="updateInvRowField('${safeCode}', 'ratio', this.value)">
-          </td>
-          <td style="text-align:center;">
-            <input type="number" class="num-input-inline" style="${isBelowCost ? "border-color:var(--danger); background:#fef2f2;" : ""}" value="${it.unitPrice}" min="0.01" step="any" onchange="updateInvRowField('${safeCode}', 'unitPrice', this.value)">
-            ${it.pricingMode === "manual" ? `
+            <input type="number" class="num-input-inline" style="${isBelowCost || needsPrice ? "border-color:var(--danger); background:#fef2f2;" : ""}" value="${it.unitPrice}" min="0.01" step="any" onchange="updateInvRowField('${safeCode}', 'unitPrice', this.value)">
+            ${canSeeCost && it.pricingMode === "manual" ? `
               <div>
                 <span class="manual-tag">يدوي <button type="button" style="border:none; background:none; color:var(--primary-red); cursor:pointer; font-weight:800; padding:0;" title="استعادة التسعير التلقائي" onclick="resetInvRowToAuto('${safeCode}')">↺</button></span>
               </div>
             ` : ""}
             ${isBelowCost ? `<div class="loss-warn">⚠️ أقل من التكلفة</div>` : ""}
+            ${needsPrice ? `<div class="loss-warn">أدخل سعر البيع</div>` : ""}
           </td>
           <td class="money-cell" style="font-weight:800; color:var(--primary-blue);">${formatMoney(lineTotal)}</td>
           <td style="text-align:center;">
@@ -1183,8 +1467,9 @@ function renderInvoiceTotals() {
   totalCostEgp = roundMoney(totalCostEgp);
 
   document.getElementById("invSumItemsCount").textContent = `${cart.items.length} صنف / ${roundQty(totalQty)} قطعة`;
-  document.getElementById("invSumCost").textContent       = `${formatMoney(totalCostEgp)} EGP`;
-  document.getElementById("invSumFinal").textContent      = `${formatMoney(grandTotal)} ${sym}`;
+  const costEl = document.getElementById("invSumCost");
+  if (costEl) costEl.textContent = `${formatMoney(totalCostEgp)} EGP`;
+  document.getElementById("invSumFinal").textContent = `${formatMoney(grandTotal)} ${sym}`;
 }
 
 function saveInvField() {
@@ -1255,7 +1540,7 @@ async function submitInvoice() {
 
   for (let it of cart.items) {
     if (!it.unitPrice || it.unitPrice <= 0) {
-      showAlert("invCreateAlert", `سعر البيع للمنتج (${it.code}) غير محدد؛ يرجى إدخال التكلفة أو سعر البيع يدوياً.`);
+      showAlert("invCreateAlert", `سعر البيع للمنتج (${it.code}) غير محدد؛ يرجى إدخال سعر البيع يدوياً.`);
       return;
     }
     const live = state.inventoryMap.get(it.code);
@@ -1280,24 +1565,25 @@ async function submitInvoice() {
   startSteppedLoader("invoice");
   try {
     const res = await apiPost({
-      action:          "createInvoice",
-      userName:        state.user.name,
-      pin:             state.pin,
-      invoiceType:     invTypeCode,
-      customer:        customer,
-      currency:        cart.currency,
-      exchangeRate:    cart.currency === "USD" ? Number(cart.usdRate) : 1,
-      defaultRatio:    Number(cart.defaultRatio),
-      sendToWarehouse: isFromPermit ? true : cart.sendToWarehouse,
-      sendToFinance:   cart.sendToFinance,
-      sourcePermitId:  cart.sourcePermitId || "",
-      notes:           (document.getElementById("invNotes").value || "").trim(),
-      items:           cart.items.map(it => ({
+      action:             "createInvoice",
+      userName:           state.user.name,
+      pin:                state.pin,
+      invoiceType:        invTypeCode,
+      customer:           customer,
+      currency:           cart.currency,
+      exchangeRate:       cart.currency === "USD" ? Number(cart.usdRate) : 1,
+      defaultRatio:       Number(cart.defaultRatio),
+      sendToWarehouse:    isFromPermit ? true : cart.sendToWarehouse,
+      sendToFinance:      cart.sendToFinance,
+      sourcePermitId:     cart.sourcePermitId || "",
+      sourceBillingReqId: cart.sourceBillingReqId || "",
+      notes:              (document.getElementById("invNotes").value || "").trim(),
+      items:              cart.items.map(it => ({
         code:        it.code,
         qty:         it.qty,
         usedCost:    it.usedCost,
         ratio:       it.ratio,
-        pricingMode: it.pricingMode,
+        pricingMode: state.permissions.canSeeCost ? it.pricingMode : "manual",
         unitPrice:   it.unitPrice
       }))
     });
@@ -1308,9 +1594,10 @@ async function submitInvoice() {
       return;
     }
 
-    state.invoiceCart.items          = [];
-    state.invoiceCart.notes          = "";
-    state.invoiceCart.sourcePermitId = "";
+    state.invoiceCart.items              = [];
+    state.invoiceCart.notes              = "";
+    state.invoiceCart.sourcePermitId     = "";
+    state.invoiceCart.sourceBillingReqId = "";
     document.getElementById("invNotes").value = "";
     saveInvoiceDraftToStorage();
     updateSourcePermitBannerUI();
@@ -1366,7 +1653,7 @@ function getFilteredInvoicesList() {
     if (dateTo     && inv.date > dateTo)                          return false;
     if (q) {
       const itemsText = (inv.items || []).map(i => `${i.code} ${i.oldCode} ${i.desc}`).join(" ");
-      const hay = `${inv.invoiceId} ${inv.linkedOutId} ${inv.customer} ${inv.issuer} ${inv.invoiceType || ""} ${itemsText}`.toLowerCase();
+      const hay = `${inv.invoiceId} ${inv.linkedOutId} ${inv.accountingRef || ""} ${inv.customer} ${inv.issuer} ${inv.invoiceType || ""} ${itemsText}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1393,7 +1680,7 @@ function renderInvoicesList() {
 
   tbody.innerHTML = filtered.map(inv => {
     const safeId     = escapeAttr(inv.invoiceId);
-    const safeOutId  = escapeAttr(inv.linkedOutId && inv.linkedOutId !== "-" ? inv.linkedOutId : "");
+    const outIdClean = (inv.linkedOutId && inv.linkedOutId !== "-") ? inv.linkedOutId : "";
     const isCanceled = inv.status === "ملغاة";
     const sym        = inv.currency === "USD" ? "$" : "EGP";
 
@@ -1403,13 +1690,27 @@ function renderInvoicesList() {
     const canRouteLater = p.canRouteInvoices  && !isCanceled && (needsWhRoute || needsFinRoute);
     const canCancel     = p.canCancelInvoices && !isCanceled;
 
+    const primaryBtn = `<button type="button" class="btn btn-purple btn-xs" onclick="reprintInvoiceById('${safeId}')">🖨️ الفاتورة</button>`;
+    const menuItems  = [
+      { icon: "💾", label: "حفظ PDF مباشر", onClick: () => saveInvoiceByIdPdf(inv.invoiceId) },
+      { icon: "📊", label: "تصدير Excel", cls: "item-excel", onClick: () => exportInvoiceByIdExcel(inv.invoiceId) },
+      { icon: "🕒", label: "سجل التدقيق والعمليات", onClick: () => openAuditTimeline(inv.invoiceId, outIdClean) }
+    ];
+    if (canRouteLater) {
+      menuItems.push({ icon: "🔀", label: "توجيه للأقسام", onClick: () => openRouteInvoiceModal(inv.invoiceId) });
+    }
+    if (canCancel) {
+      menuItems.push({ divider: true });
+      menuItems.push({ icon: "⛔", label: "إلغاء الفاتورة", cls: "item-danger", onClick: () => openCancelInvoiceModal(inv.invoiceId) });
+    }
+
     return `
       <tr style="${isCanceled ? "opacity:0.6;" : ""}">
         <td class="code-cell">
           <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="reprintInvoiceById('${safeId}')" title="انقر لفتح ومعاينة الفاتورة الرسمية">
             ${escapeHtml(inv.invoiceId)}
           </a>
-          ${inv.linkedOutId && inv.linkedOutId !== "-" ? `<div class="approver-sub">إذن تسليم: <span class="serial-ltr">${escapeHtml(inv.linkedOutId)}</span></div>` : ""}
+          ${outIdClean ? `<div class="approver-sub">إذن تسليم: <span class="serial-ltr">${escapeHtml(outIdClean)}</span></div>` : ""}
           <div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
             ${renderInvoiceTypeBadge(inv.invoiceTypeCode || inv.invoiceType)}
             ${renderInvoiceLifecycleBadge(inv)}
@@ -1424,15 +1725,7 @@ function renderInvoicesList() {
         <td class="money-cell" style="font-weight:800; color:var(--primary-blue);">${formatMoney(inv.finalTotal)} ${sym}</td>
         <td>${renderApprovalBadgeHtml(inv.warehouseStatus, inv.warehouseApprover, inv.warehouseApprovedAt, inv.warehouseNotes)}</td>
         <td>${renderApprovalBadgeHtml(inv.financeStatus, inv.financeApprover, inv.financeApprovedAt, inv.financeNotes)}</td>
-        <td style="text-align:center;">
-          <div class="actions-wrap">
-            <button type="button" class="btn btn-purple btn-xs" onclick="reprintInvoiceById('${safeId}')">🖨️ الفاتورة</button>
-            <button type="button" class="btn btn-excel btn-xs" onclick="exportInvoiceByIdExcel('${safeId}')">📊 Excel</button>
-            <button type="button" class="btn btn-outline btn-xs" onclick="openAuditTimeline('${safeId}', '${safeOutId}')">🕒 السجل</button>
-            ${canRouteLater ? `<button type="button" class="btn btn-outline btn-xs" onclick="openRouteInvoiceModal('${safeId}')">🔀 توجيه</button>` : ""}
-            ${canCancel ? `<button type="button" class="btn btn-outline btn-xs" style="color:var(--primary-red); border-color:#fecaca;" onclick="openCancelInvoiceModal('${safeId}')">⛔ إلغاء</button>` : ""}
-          </div>
-        </td>
+        <td style="text-align:center;">${renderActionMenuCell(primaryBtn, `invl_${inv.invoiceId}`, menuItems)}</td>
       </tr>
     `;
   }).join("");
@@ -1581,12 +1874,23 @@ function openInvoicePrintModal(inv) {
   if (!inv) return;
   state.currentPrintedInvoice = inv;
 
+  const docEl = document.getElementById("invoiceDocContent");
+  if (docEl) docEl.dataset.landscape = "0";
+
+  const showOld = getDefaultShowOldCode();
+  const chkOld  = document.getElementById("chkInvShowOldCode");
+  if (chkOld) chkOld.checked = showOld;
+  toggleDocOldCode("invoiceDocContent", showOld);
+  updatePdfFolderLabels();
+
   const sym        = inv.currency === "USD" ? "$" : "EGP";
   const isProforma = inv.sendToWarehouse !== "نعم" && inv.sendToFinance !== "نعم";
   const lifecycle  = getInvoiceLifecycle(inv);
 
   document.getElementById("invPrintTitle").textContent    = isProforma ? "عرض سعر / فاتورة مبدئية" : "فاتورة بيع";
   document.getElementById("invPrintId").textContent       = inv.invoiceId;
+  const divEl = document.getElementById("invPrintDivision");
+  if (divEl) divEl.textContent = inv.division || "مشترك";
   document.getElementById("invPrintDate").textContent     = inv.date;
   document.getElementById("invPrintTime").textContent     = formatTime12h(inv.time);
   document.getElementById("invPrintCustomer").textContent = inv.customer;
@@ -1594,7 +1898,7 @@ function openInvoicePrintModal(inv) {
   document.getElementById("invPrintCurrency").textContent = inv.currency === "USD" ? "دولار أمريكي (USD)" : "جنيه مصري (EGP)";
   document.getElementById("invPrintIssuer").textContent   = inv.issuer;
 
-  const stEl = document.getElementById("invPrintStatus");
+  const stEl       = document.getElementById("invPrintStatus");
   stEl.textContent = lifecycle.label;
   stEl.className   = `doc-status-pill ${lifecycle.statusClass}`;
 
@@ -1616,39 +1920,34 @@ function openInvoicePrintModal(inv) {
   }
   document.getElementById("btnPrintLinkedOutFromInv").style.display = hasLinkedOut ? "inline-flex" : "none";
 
-  const notesWrap = document.getElementById("invPrintNotesWrap");
-  if (inv.notes) {
-    document.getElementById("invPrintNotes").textContent = inv.notes;
-    notesWrap.style.display = "block";
-  } else {
-    notesWrap.style.display = "none";
-  }
-
   document.getElementById("invPrintUnitHeader").textContent  = `سعر الوحدة (${sym})`;
   document.getElementById("invPrintTotalHeader").textContent = `الإجمالي (${sym})`;
 
-  let totalQty = 0;
-  document.getElementById("invPrintItemsBody").innerHTML = (inv.items || []).map((it, idx) => {
+  let totalQty   = 0;
+  const rowsHtml = (inv.items || []).map((it, idx) => {
     totalQty += Number(it.qty) || 0;
     return `
       <tr>
-        <td class="doc-num">${idx + 1}</td>
+        <td class="doc-seq">${idx + 1}</td>
         <td class="doc-num" style="color:var(--primary-blue);">${escapeHtml(it.code)}</td>
-        <td class="doc-num" style="color:var(--text-muted);">${escapeHtml(it.oldCode || "-")}</td>
+        <td class="doc-num col-old-code" style="color:var(--text-muted);">${escapeHtml(it.oldCode || "-")}</td>
         <td class="doc-desc">${escapeHtml(it.desc)}</td>
         <td class="doc-num">${it.qty}</td>
         <td class="doc-num money-cell">${formatMoney(it.unitPrice)}</td>
         <td class="doc-num money-cell" style="color:var(--primary-blue);">${formatMoney(it.lineTotal)}</td>
       </tr>
     `;
-  }).join("");
+  });
+
+  renderSplitTableItems("invPrintItemsBody", "invPrintLastItemBody", rowsHtml);
 
   document.getElementById("invPrintLinesCount").textContent = (inv.items || []).length;
   document.getElementById("invPrintQtyCount").textContent   = roundQty(totalQty);
   document.getElementById("invPrintGrandTotal").textContent = `${formatMoney(inv.finalTotal)} ${sym}`;
   document.getElementById("invPrintTafqeet").textContent    = tafqeetArabic(inv.finalTotal, inv.currency);
 
-  renderSafeQRCode("invPrintQrContainer", `${inv.invoiceId} | ${inv.date} | ${formatMoney(inv.finalTotal)} ${inv.currency}`);
+  renderDocNumberedNotes("invPrintNotesWrap", "invPrintNotesList", inv.notes || "");
+  renderSafeQRCode("invPrintQrContainer");
   document.getElementById("invoicePrintModal").style.display = "flex";
 }
 
@@ -1660,6 +1959,7 @@ function printLinkedOutFromCurrentInvoice() {
   openPermitPrintModal({
     permitId:  inv.linkedOutId,
     typeLabel: "إذن تسليم مخزني",
+    division:  inv.division || "",
     date:      inv.date,
     time:      inv.time,
     entity:    inv.customer,
@@ -1673,79 +1973,124 @@ function printLinkedOutFromCurrentInvoice() {
   });
 }
 
+function buildInvoiceDocExportConfig(inv, showOldCode) {
+  const sym        = inv.currency === "USD" ? "USD" : "EGP";
+  const symLabel   = inv.currency === "USD" ? "$" : "EGP";
+  const currText   = inv.currency === "USD" ? "دولار أمريكي (USD)" : "جنيه مصري (EGP)";
+  const isProforma = inv.sendToWarehouse !== "نعم" && inv.sendToFinance !== "نعم";
+  const docTitle   = isProforma ? "عرض سعر / فاتورة مبدئية" : "فاتورة بيع";
+  const lifecycle  = getInvoiceLifecycle(inv);
+  const items      = inv.items || [];
+  const totalQty   = roundQty(items.reduce((s, it) => s + (Number(it.qty) || 0), 0));
+
+  const whLine  = inv.warehouseApprover ? `${inv.warehouseStatus} (${inv.warehouseApprover})` : (inv.warehouseStatus || "غير موجه");
+  const finLine = inv.financeApprover   ? `${inv.financeStatus} (${inv.financeApprover})`     : (inv.financeStatus   || "غير موجه");
+
+  const columns = [
+    { header: "م",          key: "idx",  width: 7,  pdfWidth: 32, align: "center", bold: true },
+    { header: "كود المنتج", key: "code", width: 16, pdfWidth: 64, align: "center", bold: true }
+  ];
+  if (showOldCode) {
+    columns.push({ header: "كود المنتج القديم", key: "oldCode", width: 16, pdfWidth: 68, align: "center" });
+  }
+  columns.push(
+    { header: "الوصف",               key: "desc",      width: showOldCode ? 46 : 62, pdfWidth: "*", align: "right"  },
+    { header: "الكمية",              key: "qty",       width: 10, pdfWidth: 40, align: "center", bold: true },
+    { header: `سعر الوحدة (${sym})`, key: "unitPrice", width: 16, pdfWidth: 64, align: "center", numFmt: "#,##0.00" },
+    { header: `الإجمالي (${sym})`,   key: "lineTotal", width: 18, pdfWidth: 70, align: "center", bold: true, numFmt: "#,##0.00" }
+  );
+
+  return {
+    fileNameBase:    `MEi_Invoice_${inv.invoiceId}`,
+    sheetName:       "الفاتورة",
+    deptLabel:       "إدارة المبيعات",
+    docTitle:        docTitle,
+    docId:           inv.invoiceId,
+    linkedBadgeText: (inv.linkedOutId && inv.linkedOutId !== "-") ? `إذن التسليم المرتبط: ${inv.linkedOutId}` : "",
+    rightAccentHex:  "#11294b",
+    rightInfoRows: [
+      { label: "القسم",           value: inv.division || "مشترك" },
+      { label: "التاريخ",         value: inv.date || "-" },
+      { label: "الوقت",           value: formatTime12h(inv.time) || "-" },
+      { label: "التصنيف",         value: inv.invoiceType || "محلي" },
+      { label: "العملة",          value: currText },
+      { label: "السادة / العميل", value: inv.customer || "-", emphasis: true }
+    ],
+    leftInfoRows: [
+      { label: "مُصدر الفاتورة",       value: inv.issuer || "-" },
+      { label: "حالة الفاتورة",        value: lifecycle.label },
+      { label: "موقف المخازن",         value: whLine },
+      { label: "موقف الإدارة المالية", value: finLine }
+    ],
+    notes:   inv.notes || "",
+    columns: columns,
+    rows: items.map((it, idx) => ({
+      idx:       idx + 1,
+      code:      it.code,
+      oldCode:   it.oldCode || "-",
+      desc:      it.desc,
+      qty:       Number(it.qty) || 0,
+      unitPrice: Number(it.unitPrice) || 0,
+      lineTotal: Number(it.lineTotal) || 0
+    })),
+    tafqeetText:      tafqeetArabic(inv.finalTotal, inv.currency),
+    summaryTotalText: `${formatMoney(inv.finalTotal)} ${symLabel}`,
+    linesCount:       items.length,
+    totalQty:         totalQty,
+    signatures:       ["إدارة المبيعات", "الإدارة المالية", "العضو المنتدب التنفيذي"]
+  };
+}
+
+function saveCurrentInvoicePdf() {
+  const inv = state.currentPrintedInvoice;
+  if (!inv) {
+    showToast("لا توجد فاتورة مفتوحة للحفظ حالياً.", true);
+    return;
+  }
+  const chk     = document.getElementById("chkInvShowOldCode");
+  const showOld = chk ? Boolean(chk.checked) : getDefaultShowOldCode();
+  const cfg     = buildInvoiceDocExportConfig(inv, showOld);
+  generateOfficialDocPdf(Object.assign({}, cfg, { fileName: `${cfg.fileNameBase}.pdf` }));
+}
+
+function saveInvoiceByIdPdf(invoiceId) {
+  const target = (invoiceId || "").toString().trim();
+  const inv    = (state.invoices || []).find(i => (i.invoiceId || "").trim() === target);
+  if (!inv) {
+    showToast("تعذر العثور على الفاتورة المطلوبة.", true);
+    return;
+  }
+  const cfg = buildInvoiceDocExportConfig(inv, getDefaultShowOldCode());
+  generateOfficialDocPdf(Object.assign({}, cfg, { fileName: `${cfg.fileNameBase}.pdf` }));
+}
+
 function exportCurrentInvoiceExcel() {
   if (!state.currentPrintedInvoice) return;
-  exportInvoiceToExcel(state.currentPrintedInvoice);
+  const chk     = document.getElementById("chkInvShowOldCode");
+  const showOld = chk ? Boolean(chk.checked) : getDefaultShowOldCode();
+  exportInvoiceToExcel(state.currentPrintedInvoice, showOld);
 }
 
 function exportInvoiceByIdExcel(invoiceId) {
   const target = (invoiceId || "").toString().trim();
   const inv    = (state.invoices || []).find(i => (i.invoiceId || "").trim() === target);
-  if (inv) exportInvoiceToExcel(inv);
+  if (inv) exportInvoiceToExcel(inv, getDefaultShowOldCode());
 }
 
-function exportInvoiceToExcel(inv) {
-  const sym        = inv.currency === "USD" ? "USD" : "EGP";
-  const isProforma = inv.sendToWarehouse !== "نعم" && inv.sendToFinance !== "نعم";
-  const docTitle   = isProforma ? "عرض سعر / فاتورة مبدئية" : "فاتورة بيع";
-  const lifecycle  = getInvoiceLifecycle(inv);
-  const totalQty   = roundQty((inv.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0));
-
-  const whLine  = inv.warehouseApprover ? `${inv.warehouseStatus} (${inv.warehouseApprover})` : (inv.warehouseStatus || "غير موجه");
-  const finLine = inv.financeApprover   ? `${inv.financeStatus} (${inv.financeApprover})`     : (inv.financeStatus   || "غير موجه");
-
-  const metaLines = [
-    `رقم الفاتورة: ${inv.invoiceId}   |   التصنيف: ${inv.invoiceType || "محلي"}   |   التاريخ: ${inv.date}   |   الوقت: ${formatTime12h(inv.time)}   |   الحالة: ${lifecycle.label}` +
-      (inv.linkedOutId && inv.linkedOutId !== "-" ? `   |   إذن التسليم المرتبط: ${inv.linkedOutId}` : ""),
-    `العميل / الجهة: ${inv.customer}   |   القسم: ${inv.division || "-"}   |   العملة: ${sym}   |   مُصدر الفاتورة: ${inv.issuer}`,
-    `موقف المخازن: ${whLine}   |   موقف الإدارة المالية: ${finLine}`,
-    `إجمالي المبلغ كتابةً: ${tafqeetArabic(inv.finalTotal, inv.currency)}`
-  ];
-
-  const rows = (inv.items || []).map((it, idx) => ({
-    idx:       idx + 1,
-    code:      it.code,
-    oldCode:   it.oldCode || "-",
-    desc:      it.desc,
-    qty:       Number(it.qty) || 0,
-    unitPrice: Number(it.unitPrice) || 0,
-    lineTotal: Number(it.lineTotal) || 0
-  }));
-
-  exportExcelRTL({
-    fileName:    `MEi_Invoice_${inv.invoiceId}.xlsx`,
-    sheetName:   "الفاتورة",
-    titleBanner: `${docTitle} — مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)`,
-    metaLines:   metaLines,
-    columns: [
-      { header: "م",                   key: "idx",       width: 8,  align: "center" },
-      { header: "كود المنتج",          key: "code",      width: 18, align: "center" },
-      { header: "كود المنتج القديم",   key: "oldCode",   width: 18, align: "center" },
-      { header: "الوصف",               key: "desc",      width: 52, align: "right"  },
-      { header: "الكمية",              key: "qty",       width: 12, align: "center" },
-      { header: `سعر الوحدة (${sym})`, key: "unitPrice", width: 18, align: "center", numFmt: "#,##0.00" },
-      { header: `الإجمالي (${sym})`,   key: "lineTotal", width: 20, align: "center", numFmt: "#,##0.00" }
-    ],
-    rows: rows,
-    summaryRow: {
-      idx:       "",
-      code:      "إجمالي سعر البيع النهائي",
-      oldCode:   `${rows.length} صنف`,
-      desc:      "",
-      qty:       totalQty,
-      unitPrice: sym,
-      lineTotal: Number(inv.finalTotal) || 0
-    }
-  });
+function exportInvoiceToExcel(inv, showOldCode) {
+  const useOld = (showOldCode === undefined) ? getDefaultShowOldCode() : Boolean(showOldCode);
+  const cfg    = buildInvoiceDocExportConfig(inv, useOld);
+  exportOfficialDocExcel(Object.assign({}, cfg, { fileName: `${cfg.fileNameBase}.xlsx` }));
 }
 
 function exportAllInvoicesSummaryExcel() {
   const filtered = getFilteredInvoicesList();
   const today    = getServerTodayStr();
-  const cols = [
+  const cols     = [
     { header: "رقم الفاتورة",             key: "invoiceId",         width: 24, align: "center" },
     { header: "التصنيف",                  key: "invoiceType",       width: 12, align: "center" },
     { header: "إذن التسليم المرتبط",      key: "linkedOutId",       width: 24, align: "center" },
+    { header: "رقم القيد المحاسبي",       key: "accountingRef",     width: 18, align: "center" },
     { header: "القسم",                    key: "division",          width: 14, align: "center" },
     { header: "التاريخ",                  key: "date",              width: 14, align: "center" },
     { header: "الوقت",                    key: "time12",            width: 14, align: "center" },
@@ -1757,11 +2102,12 @@ function exportAllInvoicesSummaryExcel() {
     { header: "معتمد المخازن",            key: "warehouseApprover", width: 18, align: "center" },
     { header: "موقف الإدارة المالية",     key: "financeStatus",     width: 26, align: "center" },
     { header: "معتمد الإدارة المالية",    key: "financeApprover",   width: 18, align: "center" },
+    { header: "حالة التحصيل",             key: "collectionStatus",  width: 18, align: "center" },
     { header: "حالة الدورة",              key: "lifecycleLabel",    width: 16, align: "center" }
   ];
 
   if (state.permissions.canSeeCost) {
-    cols.splice(8, 0,
+    cols.splice(9, 0,
       { header: "إجمالي التكلفة (EGP)", key: "totalCostEgp", width: 18, align: "center", numFmt: "#,##0.00" }
     );
   }
@@ -1772,9 +2118,11 @@ function exportAllInvoicesSummaryExcel() {
     titleBanner: `سجل الفواتير وحالات الاعتماد — مجموعة المحمدين للتجارة والاستيراد والتصدير (${today})`,
     columns:     cols,
     rows:        filtered.map(inv => Object.assign({}, inv, {
-      invoiceType:    inv.invoiceType || "محلي",
-      time12:         formatTime12h(inv.time),
-      lifecycleLabel: getInvoiceLifecycle(inv).label
+      invoiceType:      inv.invoiceType || "محلي",
+      accountingRef:    inv.accountingRef || "-",
+      collectionStatus: inv.collectionStatus || "لم يُحصّل",
+      time12:           formatTime12h(inv.time),
+      lifecycleLabel:   getInvoiceLifecycle(inv).label
     }))
   });
 }

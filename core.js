@@ -1,12 +1,42 @@
-const API_URL               = "https://script.google.com/macros/s/AKfycbyLLeWfB7Vz_VsXLIdawQhmcrXnkSQr-jl74pXGi4cTqNWfyLANhrMc5vMiMeNMf4Ko/exec";
-const CREDIT_FOOTER_TEXT    = "تم التطوير بواسطة م. أحمد عزوز - قسم التطوير - مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)";
-const DRAFT_STORAGE_KEY     = "MEI_IMS_CART_DRAFTS_V5";
-const INV_DRAFT_STORAGE_KEY = "MEI_IMS_INVOICE_DRAFT_V5";
-const PRQ_DRAFT_STORAGE_KEY = "MEI_IMS_PRQ_DRAFT_V5";
-const NOTIF_STATE_PREFIX    = "MEI_IMS_NOTIF_STATE_V5_";
-const NOTIF_SOUND_KEY       = "MEI_IMS_NOTIF_SOUND_V5";
-const AUTO_SYNC_INTERVAL_MS = 45000;
-const BASE_DOC_TITLE        = "منظومة إدارة المخزون وإصدار الفواتير — MEi Group";
+const API_URL                    = "https://script.google.com/macros/s/AKfycbyLLeWfB7Vz_VsXLIdawQhmcrXnkSQr-jl74pXGi4cTqNWfyLANhrMc5vMiMeNMf4Ko/exec";
+const COMPANY_WEBSITE_URL        = "https://meigroup.shop/";
+const CREDIT_FOOTER_TEXT         = "تم التطوير بواسطة م. أحمد عزوز - قسم التطوير - مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)";
+const DEFAULT_PRQ_OPENING_TEXT   = "نتشرف نحن شركة المحمدين للتجارة والإستيراد والتصدير بأن نرسل لكم بياناً بعرض سعر المنتجات الآتية:";
+const DRAFT_STORAGE_KEY          = "MEI_IMS_CART_DRAFTS_V5";
+const INV_DRAFT_STORAGE_KEY      = "MEI_IMS_INVOICE_DRAFT_V5";
+const PRQ_DRAFT_STORAGE_KEY      = "MEI_IMS_PRQ_DRAFT_V72";
+const BREQ_DRAFT_STORAGE_KEY     = "MEI_IMS_BREQ_DRAFT_V72";
+const CON_DRAFT_STORAGE_KEY      = "MEI_IMS_CON_DRAFT_V72";
+const CON_SEND_DRAFT_STORAGE_KEY = "MEI_IMS_CON_SEND_DRAFT_V73";
+const NOTIF_STATE_PREFIX         = "MEI_IMS_NOTIF_STATE_V5_";
+const NOTIF_SOUND_KEY            = "MEI_IMS_NOTIF_SOUND_V5";
+const PUBLIC_USERS_CACHE_KEY     = "MEI_IMS_PUBLIC_USERS_V73";
+const PDF_FS_DB_NAME             = "MEI_IMS_FS_V7";
+const PDF_FS_STORE               = "handles";
+const PDF_FS_DIR_KEY             = "lastPdfDir";
+const BASE_DOC_TITLE             = "منظومة إدارة المخزون وإصدار الفواتير — MEi Group";
+
+const TAB_LABELS_AR_MAP = {
+  "inventory":          "جرد المخزون",
+  "out":                "إذن تسليم",
+  "wh-orders":          "طلبات التسليم الواردة",
+  "in":                 "إضافة / مرتجع",
+  "archive":            "أرشيف المخزن",
+  "fin-incoming":       "طلبات الفوترة الواردة",
+  "finance":            "سجل طلبات الفوترة",
+  "fin-billing-req":    "إرسال طلب فوترة",
+  "price-reqs":         "طلبات / عروض الأسعار",
+  "sales-prq-incoming": "طلبات الأسعار الواردة",
+  "sales-prq":          "سجل طلبات الأسعار",
+  "invoicing":          "إصدار فاتورة",
+  "sales-reqs":         "طلبات الفوترة الواردة",
+  "invoices":           "سجل الفواتير",
+  "consumption":        "طلبات الاستهلاك",
+  "con-incoming":       "طلبات الاستهلاك الواردة",
+  "con-send":           "إرسال إستهلاكات منتجات",
+  "con-reports":        "سجل تقارير الاستهلاك",
+  "analytics":          "التحليلات والركود"
+};
 
 if (typeof Chart !== "undefined") {
   Chart.defaults.font.family = "'Cairo', sans-serif";
@@ -25,6 +55,10 @@ const state = {
     defaultUsdRate:          52,
     showFinanceInitialPrice: true,
     financePriceRatio:       0.75,
+    showCostToSales:         true,
+    salesPrqMode:            "receive_only",
+    autoSyncIntervalSec:     15,
+    showOldCodeDefault:      true,
     invoiceCounters:         { LOC: 0, TAX: 0, EXP: 0 }
   },
   entities: [],
@@ -33,14 +67,21 @@ const state = {
   priceCatalog: [],
   priceCatalogMap: new Map(),
   logs: [],
+  hasMoreLogs: false,
   invoices: [],
   warehouseOrders: [],
   billingRequests: [],
   priceRequests: [],
+  consumptionRequests: [],
+  pricingMaterials: { fabrics: [], fibers: [] },
+  consumptionsByCode: {},
   auditLogs: [],
+  hasMoreAudit: false,
   notifications: [],
+  changeToken: "",
   syncedAt: "",
   activeTab: "inventory",
+  dirtyTabs: new Set(),
   notifCollapsed: false,
 
   notifSoundEnabled: true,
@@ -49,7 +90,9 @@ const state = {
   knownNotifIds: new Set(),
   notifInitialized: false,
   isBusy: false,
+  isCheckingChanges: false,
   lastAutoSyncAt: 0,
+  activeSyncIntervalMs: 15000,
 
   invFilter: "inStock",
   invPage: 1,
@@ -59,15 +102,29 @@ const state = {
   archPageSize: 40,
   stagPage: 1,
   stagPageSize: 30,
+  finQuickFilter: "all",
 
   pendingReversalPermitId: "",
   pendingRouteInvoiceId: "",
   pendingCancelInvoiceId: "",
   pendingWhDecisionInvId: "",
   pendingFinDecisionInvId: "",
+  pendingFinCollectionInvId: "",
+  pendingRoutePrqId: "",
+  currentPrintedPermit: null,
   currentPrintedInvoice: null,
   currentPrintedPriceReq: null,
+  currentPrintedConReport: null,
   activeSalesPrq: null,
+  activeConEntry: null,
+  conEntryFilter: "all",
+  bulkUnpricedReadyItems: [],
+
+  pdfDirHandle: null,
+  pdfDirName: "",
+  cachedLogoImg: null,
+  cachedQrDataUrl: null,
+  cachedQrImg: null,
 
   bulkTarget: "",
   bulkParsedItems: [],
@@ -77,7 +134,7 @@ const state = {
   stockAdjSelectedItem: null,
   stockAdjMode: "target",
 
-  selectedItem: { OUT: null, IN: null, INV: null, PRQ: null },
+  selectedItem: { OUT: null, IN: null, INV: null, PRQ: null, BREQ: null, CON: null, CON_SEND: null },
 
   carts: {
     OUT: {
@@ -98,6 +155,7 @@ const state = {
 
   invoiceCart: {
     sourcePermitId: "",
+    sourceBillingReqId: "",
     invoiceType: "LOC",
     customer: "",
     currency: "EGP",
@@ -112,12 +170,39 @@ const state = {
   prqCart: {
     customer: "",
     currency: "EGP",
+    usdRate: 52,
+    defaultRatio: 0.75,
+    directQuote: false,
+    sendToSales: true,
+    sendToFinance: true,
+    validityDays: 0,
+    salutation: "السادة",
+    openingText: DEFAULT_PRQ_OPENING_TEXT,
     notes: "",
+    items: []
+  },
+
+  breqCart: {
+    customer: "",
+    invoiceType: "LOC",
+    currency: "EGP",
+    notes: "",
+    items: []
+  },
+
+  conCart: {
+    notes: "",
+    items: []
+  },
+
+  conSendCart: {
+    officerNotes: "",
     items: []
   }
 };
 
 const charts = { inVsOut: null, topItems: null, entities: null, staff: null };
+const actionMenuRegistry = new Map();
 let idleTimer        = null;
 let toastTimer       = null;
 let loaderStepTimer  = null;
@@ -127,113 +212,146 @@ let audioCtx         = null;
 
 const LOADER_PRESETS = {
   login: {
-    intervalMs: 1150,
+    intervalMs: 950,
     steps: [
-      { title: "جاري التحقق من الهوية وصلاحيات القطاع...",         sub: "مصادقة بيانات الدخول وتحديد نطاق العمل المعتمد",   pct: 22 },
-      { title: "جاري استدعاء فهرس المنتجات المعتمد...",           sub: "قراءة البيانات من الذاكرة المؤقتة السريعة",         pct: 50 },
-      { title: "جاري فحص السجلات والإشعارات المعلقة...",          sub: "مراجعة الطلبات الجارية بين الأقسام",                pct: 76 },
-      { title: "جاري تهيئة لوحة العمل ومؤشرات الأداء...",         sub: "لم يتبقَّ سوى لحظات لجاهزية المنظومة",              pct: 92 }
+      { title: "جاري التحقق من الهوية وصلاحيات القطاع...",         sub: "مصادقة بيانات الدخول وتحديد نطاق العمل المعتمد",   pct: 25 },
+      { title: "جاري تحميل فهرس المنتجات والسجلات السريعة...",    sub: "قراءة البيانات من الذاكرة المؤقتة المقسّمة",        pct: 58 },
+      { title: "جاري تهيئة لوحة العمل ومؤشرات الأداء...",         sub: "لم يتبقَّ سوى لحظات لجاهزية المنظومة",              pct: 90 }
     ]
   },
   sync: {
-    intervalMs: 1100,
+    intervalMs: 950,
     steps: [
-      { title: "جاري تحديث الذاكرة المؤقتة وقراءة أحدث تكويد...", sub: "استجلاب أحدث بيانات الأصناف والأرصدة من قاعدة البيانات", pct: 28 },
-      { title: "جاري مزامنة الفواتير وطلبات الأسعار والأذونات...", sub: "مطابقة حالات الاعتماد بين المبيعات والمخازن والمالية",  pct: 64 },
-      { title: "جاري تحديث مركز الإشعارات والبطاقات...",          sub: "إعادة عرض المؤشرات والسجلات اللحظية",                    pct: 90 }
+      { title: "جاري تحديث الذاكرة المؤقتة وقراءة أحدث تكويد...", sub: "استجلاب أحدث بيانات الأصناف وخامات التسعير والأرصدة", pct: 32 },
+      { title: "جاري مزامنة الفواتير والعروض والاستهلاكات...",    sub: "مطابقة حالات الاعتماد والإشعارات اللحظية",             pct: 76 }
     ]
   },
   invoice: {
-    intervalMs: 1150,
+    intervalMs: 1000,
     steps: [
-      { title: "جاري التحقق من البنود وتسعير الأصناف...",         sub: "مراجعة الكميات والعملة وتصنيف الفاتورة",            pct: 28 },
-      { title: "جاري توثيق الفاتورة وتوليد الترقيم التراكمي...",  sub: "قيد الفاتورة وإذن التسليم المرتبط في السجل الرسمي", pct: 64 },
-      { title: "جاري توجيه الإشعارات وتحديث السجلات...",          sub: "تحديث لوحة العمل وإعداد نسخة الطباعة الرسمية",      pct: 91 }
+      { title: "جاري التحقق من البنود وتسعير الأصناف...",         sub: "مراجعة الكميات والعملة وتصنيف الفاتورة",            pct: 30 },
+      { title: "جاري توثيق الفاتورة وتوليد الترقيم التراكمي...",  sub: "قيد الفاتورة وإذن التسليم المرتبط في السجل الرسمي", pct: 70 },
+      { title: "جاري توجيه الإشعارات وتجهيز المعاينة...",         sub: "تحديث لوحة العمل وإعداد نسخة الحفظ والطباعة",       pct: 92 }
     ]
   },
   permit: {
-    intervalMs: 1150,
+    intervalMs: 1000,
     steps: [
-      { title: "جاري مطابقة الأرصدة المتاحة بالمخزون...",         sub: "التحقق الذري من توفر الكميات المطلوبة بدقة",        pct: 28 },
-      { title: "جاري تحديث أرصدة الأصناف وتوثيق الإذن...",        sub: "كتابة التعديلات جماعياً في قاعدة بيانات التكويد",   pct: 64 },
-      { title: "جاري قيد الحركة في سجل التدقيق وتحديث الواجهة...", sub: "تجهيز الإذن للطباعة وتحديث إشعارات الأقسام",        pct: 91 }
+      { title: "جاري مطابقة الأرصدة المتاحة بالمخزون...",         sub: "التحقق الذري من توفر الكميات المطلوبة بدقة",        pct: 30 },
+      { title: "جاري تحديث أرصدة الأصناف وتوثيق الإذن...",        sub: "كتابة التعديلات جماعياً في قاعدة بيانات التكويد",   pct: 72 },
+      { title: "جاري قيد الحركة في سجل التدقيق وتحديث الواجهة...", sub: "تجهيز الإذن للحفظ والطباعة وتحديث الإشعارات",       pct: 92 }
     ]
   },
   warehouseDecision: {
-    intervalMs: 1100,
+    intervalMs: 950,
     steps: [
-      { title: "جاري التحقق من بنود طلب التسليم والأرصدة...",     sub: "فحص الكميات المتاحة بالمخزن قبل تثبيت القرار",      pct: 30 },
-      { title: "جاري تنفيذ قرار المخازن وتحديث الأرصدة...",       sub: "توثيق اسم المسؤول والتوقيت والملاحظات",             pct: 68 },
-      { title: "جاري تحديث سجل التدقيق وإشعار المبيعات...",       sub: "مزامنة فورية للوحة العمل دون إعادة تحميل",          pct: 92 }
+      { title: "جاري التحقق من بنود طلب التسليم والأرصدة...",     sub: "فحص الكميات المتاحة بالمخزن قبل تثبيت القرار",      pct: 34 },
+      { title: "جاري تنفيذ قرار المخازن وإشعار الأقسام...",       sub: "توثيق اسم المسؤول والتوقيت والملاحظات",             pct: 78 }
     ]
   },
   financeDecision: {
+    intervalMs: 900,
+    steps: [
+      { title: "جاري مراجعة بيانات الفاتورة ورقم القيد...",       sub: "التحقق من رقم المستند وصلاحية القطاع المالي",       pct: 36 },
+      { title: "جاري تثبيت القرار المالي وإرسال الإشعارات...",    sub: "توثيق القرار والقيد المحاسبي في سجل التدقيق",       pct: 80 }
+    ]
+  },
+  collection: {
+    intervalMs: 850,
+    steps: [
+      { title: "جاري حفظ موقف التحصيل وطريقة السداد...",          sub: "تحديث المبلغ المُحصّل والمتبقي في سجل الفواتير",    pct: 42 },
+      { title: "جاري توثيق السداد وتحديث المؤشرات المالية...",    sub: "تحديث سجل التدقيق وإجماليات التحصيل فوراً",         pct: 86 }
+    ]
+  },
+  billingRequest: {
+    intervalMs: 900,
+    steps: [
+      { title: "جاري مراجعة أصناف طلب الفوترة المالي...",         sub: "فحص الأكواد والكميات والتصنيف والعملة المطلوبة",    pct: 38 },
+      { title: "جاري إرسال طلب الفوترة (BREQ) للمبيعات...",       sub: "توثيق الطلب وإرسال إشعار فوري لإدارة المبيعات",     pct: 84 }
+    ]
+  },
+  consumptionRequest: {
     intervalMs: 950,
     steps: [
-      { title: "جاري مراجعة بيانات الفاتورة والاعتماد المالي...", sub: "التحقق من رقم المستند وصلاحية القطاع المالي",       pct: 32 },
-      { title: "جاري تثبيت حالة التسجيل في سجل الحسابات...",      sub: "توثيق القرار والملاحظة المالية في سجل التدقيق",     pct: 70 },
-      { title: "جاري تحديث مؤشرات الأداء والإشعارات...",          sub: "مزامنة فورية لبوابة الإدارة المالية",               pct: 92 }
+      { title: "جاري فحص منتجات المفروشات المطلوبة...",           sub: "التحقق من الأكواد والملاحظات المسجلة على كل منتج",  pct: 36 },
+      { title: "جاري إرسال طلب الاستهلاك (CON) وإشعار المسؤول...", sub: "توثيق الطلب وإرسال تنبيه فوري لمسؤول الاستهلاكات", pct: 84 }
+    ]
+  },
+  consumptionEntry: {
+    intervalMs: 950,
+    steps: [
+      { title: "جاري حفظ استهلاكات القماش والفايبر...",           sub: "مراجعة القيم والوحدات وتحديث الخامات المخصصة",      pct: 36 },
+      { title: "جاري تحديث حالة التقرير وإرسال الإشعارات...",     sub: "توثيق التقرير وتحديث سجل التدقيق والمطبوعات",       pct: 85 }
     ]
   },
   financeSettings: {
-    intervalMs: 950,
+    intervalMs: 900,
     steps: [
-      { title: "جاري حفظ إعدادات سعر البيع المبدئي...",           sub: "تحديث نسبة التسعير وحالة الإظهار في قاعدة البيانات", pct: 38 },
-      { title: "جاري إعادة حساب أسعار الجرد وتحديث الواجهة...",   sub: "تطبيق الإعدادات الجديدة فوراً على النظام",           pct: 86 }
+      { title: "جاري حفظ إعدادات الحوكمة والمزامنة...",           sub: "تحديث الصلاحيات ومدة المزامنة وخيارات المطبوعات",   pct: 40 },
+      { title: "جاري تطبيق الإعدادات وتحديث الجلسة...",           sub: "تفعيل التعديلات فوراً على جميع الأقسام",            pct: 88 }
+    ]
+  },
+  pin: {
+    intervalMs: 850,
+    steps: [
+      { title: "جاري التحقق من رمز الدخول الحالي...",             sub: "مطابقة بيانات الحساب في قاعدة الإعدادات",           pct: 42 },
+      { title: "جاري حفظ رمز الدخول الجديد وتأمين الجلسة...",     sub: "تحديث الذاكرة المؤقتة وتوثيق العملية في التدقيق",   pct: 86 }
     ]
   },
   priceRequest: {
-    intervalMs: 1000,
+    intervalMs: 950,
     steps: [
-      { title: "جاري التحقق من بنود طلب الأسعار...",              sub: "فحص الأكواد والجهة والعملة المطلوبة",               pct: 30 },
-      { title: "جاري قيد الطلب وتوليد الرقم المرجعي (PRQ)...",    sub: "حفظ الطلب وإرساله لقسم المبيعات المختص",            pct: 68 },
-      { title: "جاري إشعار إدارة المبيعات وتحديث السجل...",       sub: "تحديث قائمة طلبات الأسعار ومركز الإشعارات",         pct: 92 }
+      { title: "جاري التحقق من بنود عرض الأسعار...",              sub: "فحص الأكواد والعملة والصلاحية والمخاطبة",           pct: 34 },
+      { title: "جاري قيد العرض وتوجيه الإشعارات للأقسام...",      sub: "توليد الرقم المرجعي (PRQ) وتحديث السجل فوراً",      pct: 80 }
     ]
   },
   priceDecision: {
-    intervalMs: 1050,
+    intervalMs: 950,
     steps: [
-      { title: "جاري التحقق من الأسعار المعتمدة والعملة...",      sub: "مراجعة أسعار البيع والإجماليات لكل بند",            pct: 30 },
-      { title: "جاري حفظ الأسعار المعتمدة وتوثيقها...",           sub: "تحديث تفاصيل طلب الأسعار باسم مسؤول المبيعات",      pct: 68 },
-      { title: "جاري إشعار الإدارة المالية وتحديث السجل...",       sub: "إتاحة بيان الأسعار فوراً للمراجعة والتصدير Excel",  pct: 92 }
+      { title: "جاري التحقق من الأسعار المعتمدة والعملة...",      sub: "مراجعة أسعار البيع والإجماليات لكل بند",            pct: 34 },
+      { title: "جاري اعتماد عرض الأسعار وإشعار الأقسام...",       sub: "إتاحة عرض الأسعار فوراً للحفظ PDF والـ Excel",      pct: 82 }
     ]
   },
   stockAdj: {
-    intervalMs: 1050,
+    intervalMs: 950,
     steps: [
-      { title: "جاري فحص الرصيد الحالي وفرق الجرد...",            sub: "التحقق من صلاحية القطاع وبيانات الصنف",             pct: 32 },
-      { title: "جاري تطبيق التسوية الجردية (STK)...",             sub: "تحديث الرصيد وتوثيق السبب في سجل الحركات",          pct: 70 },
-      { title: "جاري قيد التسوية في سجل التدقيق وتحديث الجرد...", sub: "مزامنة الرصيد الجديد مباشرة في الشاشة",             pct: 92 }
+      { title: "جاري فحص الرصيد الحالي وفرق الجرد...",            sub: "التحقق من صلاحية القطاع وبيانات الصنف",             pct: 35 },
+      { title: "جاري تطبيق التسوية الجردية (STK)...",             sub: "تحديث الرصيد وتوثيق السبب في سجل الحركات",          pct: 80 }
     ]
   },
   reverse: {
-    intervalMs: 1100,
+    intervalMs: 1000,
     steps: [
-      { title: "جاري مراجعة الإذن الأصلي وأصنافه...",             sub: "التحقق من الأرصدة والارتباطات المالية",             pct: 30 },
-      { title: "جاري عكس الحركة وإرجاع الأرصدة للمخزون...",       sub: "إصدار مستند العكس (ADJ) وتوثيق السبب",              pct: 68 },
-      { title: "جاري تحديث الأرشيف وسجل التدقيق...",              sub: "مزامنة فورية للأرصدة والسجلات",                     pct: 92 }
+      { title: "جاري مراجعة الإذن الأصلي وأصنافه...",             sub: "التحقق من الأرصدة والارتباطات المالية",             pct: 32 },
+      { title: "جاري عكس الحركة وإرجاع الأرصدة للمخزون...",       sub: "إصدار مستند العكس (ADJ) وتوثيق السبب",              pct: 78 }
     ]
   },
   route: {
-    intervalMs: 950,
+    intervalMs: 850,
     steps: [
-      { title: "جاري التحقق من حالة الفاتورة وجهات التوجيه...",   sub: "مراجعة التوجيه المطلوب للمخازن والإدارة المالية",   pct: 35 },
-      { title: "جاري تحديث التوجيه وإرسال الإشعارات...",          sub: "توثيق الإجراء في سجل التدقيق وتحديث السجل",         pct: 84 }
+      { title: "جاري التحقق من حالة المستند وجهات التوجيه...",    sub: "مراجعة التوجيه المطلوب للأقسام المختصة",            pct: 38 },
+      { title: "جاري تحديث التوجيه وإرسال الإشعارات...",          sub: "توثيق الإجراء في سجل التدقيق وتحديث السجل",         pct: 85 }
     ]
   },
   cancel: {
-    intervalMs: 1050,
+    intervalMs: 950,
     steps: [
-      { title: "جاري فحص حالة الفاتورة وإذن التسليم المرتبط...",  sub: "التحقق مما إذا كانت هناك كميات يلزم استردادها",     pct: 32 },
-      { title: "جاري تثبيت الإلغاء وتحديث السجلات والأرصدة...",   sub: "توثيق سبب الإلغاء باسم المستخدم في سجل التدقيق",    pct: 72 },
-      { title: "جاري مزامنة لوحة العمل والإشعارات...",            sub: "تحديث فوري لقائمة الفواتير والمؤشرات",              pct: 92 }
+      { title: "جاري فحص حالة الفاتورة وإذن التسليم المرتبط...",  sub: "التحقق مما إذا كانت هناك كميات يلزم استردادها",     pct: 34 },
+      { title: "جاري تثبيت الإلغاء وتحديث السجلات والأرصدة...",   sub: "توثيق سبب الإلغاء وإشعار الأقسام المختصة",          pct: 80 }
+    ]
+  },
+  pdf: {
+    intervalMs: 550,
+    steps: [
+      { title: "جاري رسم الصفحات والترويسة بخط Cairo عالي الدقة...", sub: "ضبط الجداول وتوسيط الأعمدة ومنع انفراد التوقيعات", pct: 35 },
+      { title: "جاري تجميع ملف PDF وحفظه مباشرة في المسار...",       sub: "إدراج الروابط التفاعلية وترقيم الصفحات تلقائياً",   pct: 85 }
     ]
   },
   excel: {
-    intervalMs: 750,
+    intervalMs: 700,
     steps: [
-      { title: "جاري تنسيق الجدول والأعمدة بهوية MEi Group...",   sub: "ضبط الاتجاه العربي (RTL) والألوان والأرقام",        pct: 42 },
-      { title: "جاري تجهيز ملف الإكسيل وتنزيله على جهازك...",     sub: "اكتمال بناء ملف (.xlsx) الجاهز للمراجعة والنسخ",    pct: 90 }
+      { title: "جاري تنسيق المستند والأعمدة بهوية MEi Group...",  sub: "ضبط الاتجاه العربي (RTL) والترويسة وإعدادات الطباعة", pct: 42 },
+      { title: "جاري تجهيز ملف الإكسيل وتنزيله على جهازك...",     sub: "اكتمال بناء ملف (.xlsx) المطابق للنسخة الرسمية",      pct: 90 }
     ]
   }
 };
@@ -251,11 +369,11 @@ function startSteppedLoader(presetOrSteps) {
   if (!overlay) return;
 
   let steps      = [];
-  let intervalMs = 1100;
+  let intervalMs = 950;
 
   if (typeof presetOrSteps === "string" && LOADER_PRESETS[presetOrSteps]) {
     steps      = LOADER_PRESETS[presetOrSteps].steps;
-    intervalMs = LOADER_PRESETS[presetOrSteps].intervalMs || 1100;
+    intervalMs = LOADER_PRESETS[presetOrSteps].intervalMs || 950;
   } else if (Array.isArray(presetOrSteps) && presetOrSteps.length > 0) {
     steps = presetOrSteps;
   } else {
@@ -263,8 +381,8 @@ function startSteppedLoader(presetOrSteps) {
       ? presetOrSteps.trim()
       : "جاري معالجة الطلب وتحديث البيانات...";
     steps = [
-      { title: customMsg, sub: "يرجى الانتظار لحظات، يتم الاتصال بخادم المنظومة...", pct: 35 },
-      { title: "جاري تثبيت التحديثات ومزامنة السجلات...", sub: "لم يتبقَّ سوى لحظات لإتمام العملية بدقة", pct: 82 }
+      { title: customMsg, sub: "يرجى الانتظار لحظات، يتم الاتصال بخادم المنظومة...", pct: 38 },
+      { title: "جاري تثبيت التحديثات ومزامنة السجلات...", sub: "لم يتبقَّ سوى لحظات لإتمام العملية بدقة", pct: 84 }
     ];
   }
 
@@ -277,14 +395,14 @@ function startSteppedLoader(presetOrSteps) {
       setTimeout(() => {
         textEl.textContent   = st.title;
         textEl.style.opacity = "1";
-      }, 110);
+      }, 90);
     }
     if (subEl) subEl.textContent = st.sub || "";
     if (barEl) barEl.style.width = `${st.pct || 50}%`;
   };
 
   overlay.style.display = "flex";
-  if (barEl) barEl.style.width = "10%";
+  if (barEl) barEl.style.width = "12%";
   applyStep(0);
 
   if (steps.length > 1) {
@@ -310,7 +428,7 @@ function stopSteppedLoader() {
   loaderCloseTimer = setTimeout(() => {
     overlay.style.display = "none";
     if (barEl) barEl.style.width = "18%";
-  }, 160);
+  }, 140);
 }
 
 function setLoader(show, textOrPreset) {
@@ -318,17 +436,27 @@ function setLoader(show, textOrPreset) {
   else stopSteppedLoader();
 }
 
-async function apiGet(action) {
-  const url = `${API_URL}?action=${encodeURIComponent(action)}&t=${Date.now()}`;
-  const res = await fetch(url, { method: "GET", redirect: "follow" });
+async function apiGet(action, params) {
+  const url = new URL(API_URL);
+  url.searchParams.set("action", action);
+  url.searchParams.set("t", String(Date.now()));
+  if (params && typeof params === "object") {
+    Object.keys(params).forEach(k => {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== "") {
+        url.searchParams.set(k, String(params[k]));
+      }
+    });
+  }
+  const res = await fetch(url.toString(), { method: "GET", redirect: "follow", cache: "no-store" });
   return await res.json();
 }
 
 async function apiPost(payload) {
+  const bodyObj = Object.assign({}, payload, { activeTab: state.activeTab || "inventory" });
   const res = await fetch(API_URL, {
     method: "POST",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(bodyObj),
     redirect: "follow"
   });
   return await res.json();
@@ -352,8 +480,8 @@ function playNotificationSound(force) {
     const ctx = unlockAudioContext();
     if (!ctx) return;
 
-    const now    = ctx.currentTime;
-    const notes  = [
+    const now   = ctx.currentTime;
+    const notes = [
       { freq: 880,  start: 0.00, dur: 0.22 },
       { freq: 1175, start: 0.24, dur: 0.22 },
       { freq: 1568, start: 0.48, dur: 0.42 }
@@ -388,8 +516,7 @@ function playNotificationSound(force) {
 function loadNotifSoundPref() {
   try {
     const saved = localStorage.getItem(NOTIF_SOUND_KEY);
-    if (saved === "0") state.notifSoundEnabled = false;
-    else state.notifSoundEnabled = true;
+    state.notifSoundEnabled = saved !== "0";
   } catch (e) {
     state.notifSoundEnabled = true;
   }
@@ -431,9 +558,9 @@ function triggerDesktopNotification(title, body) {
 }
 
 function loadUserNotifState(userName) {
-  state.notifReadIds    = new Set();
-  state.notifDeletedIds = new Set();
-  state.knownNotifIds   = new Set();
+  state.notifReadIds     = new Set();
+  state.notifDeletedIds  = new Set();
+  state.knownNotifIds    = new Set();
   state.notifInitialized = false;
   if (!userName) return;
 
@@ -450,8 +577,8 @@ function saveUserNotifState() {
   if (!state.user || !state.user.name) return;
   try {
     const payload = {
-      read:    Array.from(state.notifReadIds).slice(-300),
-      deleted: Array.from(state.notifDeletedIds).slice(-300)
+      read:    Array.from(state.notifReadIds).slice(-350),
+      deleted: Array.from(state.notifDeletedIds).slice(-350)
     };
     localStorage.setItem(NOTIF_STATE_PREFIX + state.user.name, JSON.stringify(payload));
   } catch (e) {}
@@ -463,7 +590,7 @@ function getNotifId(n) {
 }
 
 function processIncomingNotifications(isInitialLoad) {
-  const incoming = state.notifications || [];
+  const incoming     = state.notifications || [];
   let newAlertsCount = 0;
   let latestNewText  = "";
 
@@ -499,17 +626,36 @@ function processIncomingNotifications(isInitialLoad) {
 
 document.addEventListener("DOMContentLoaded", async () => {
   loadNotifSoundPref();
+  if (typeof loadSavedPdfDirHandle === "function")       loadSavedPdfDirHandle();
   if (typeof loadCartsFromStorage === "function")        loadCartsFromStorage();
   if (typeof loadInvoiceDraftFromStorage === "function") loadInvoiceDraftFromStorage();
   if (typeof loadPrqDraftFromStorage === "function")     loadPrqDraftFromStorage();
+  if (typeof loadBreqDraftFromStorage === "function")    loadBreqDraftFromStorage();
+  if (typeof loadConDraftFromStorage === "function")     loadConDraftFromStorage();
+  if (typeof loadConSendDraftFromStorage === "function") loadConSendDraftFromStorage();
   await loadPublicUsers();
 
   document.addEventListener("click", (e) => {
     unlockAudioContext();
     if (!e.target.closest(".autocomplete-wrap")) {
-      ["outAcList", "inAcList", "invAcList", "stkAcList", "prqAcList", "singleAddAcList"].forEach(id => {
+      ["outAcList", "inAcList", "invAcList", "stkAcList", "prqAcList", "breqAcList", "conAcList", "conSendAcList", "singleAddAcList"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = "none";
+      });
+    }
+    if (!e.target.closest("#floatingActionMenu") && !e.target.closest(".action-more-btn")) {
+      closeFloatingActionMenu();
+    }
+  });
+
+  window.addEventListener("scroll", () => closeFloatingActionMenu(), true);
+  window.addEventListener("resize", () => closeFloatingActionMenu());
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeFloatingActionMenu();
+      document.querySelectorAll(".modal-overlay").forEach(m => {
+        if (m.style.display === "flex") m.style.display = "none";
       });
     }
   });
@@ -519,34 +665,66 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && state.user && !state.isBusy) {
-      if (Date.now() - state.lastAutoSyncAt >= 25000) {
-        runSilentAutoSync();
-      }
+    if (!state.user) return;
+    if (document.hidden) {
+      stopAutoSync();
+    } else {
+      startAutoSync();
+      if (!state.isBusy) runLightweightCheck();
     }
   });
 });
 
-async function loadPublicUsers() {
+function populateLoginSelectUsers(usersList) {
   const sel = document.getElementById("loginUser");
+  if (!sel || !Array.isArray(usersList) || usersList.length === 0) return;
+  const prevVal = sel.value;
+  sel.innerHTML = `<option value="" disabled selected>اختر اسم المستخدم من القائمة...</option>`;
+  usersList.forEach(u => {
+    const opt = document.createElement("option");
+    opt.value       = u.name;
+    opt.textContent = `${u.name} (${u.title || u.role})`;
+    sel.appendChild(opt);
+  });
+  if (prevVal && usersList.some(u => u.name === prevVal)) {
+    sel.value = prevVal;
+  } else if (usersList.length === 1) {
+    sel.selectedIndex = 1;
+  }
+}
+
+async function loadPublicUsers() {
+  const sel    = document.getElementById("loginUser");
+  let hadCache = false;
+  try {
+    const cachedRaw = localStorage.getItem(PUBLIC_USERS_CACHE_KEY);
+    if (cachedRaw) {
+      const cached = JSON.parse(cachedRaw);
+      if (cached && Array.isArray(cached.users) && cached.users.length > 0) {
+        if (cached.settings) state.settings = Object.assign(state.settings, cached.settings);
+        populateLoginSelectUsers(cached.users);
+        hadCache = true;
+      }
+    }
+  } catch (e) {}
+
   try {
     const data = await apiGet("publicInit");
     if (!data.ok) throw new Error(data.error || "تعذر تحميل قائمة المستخدمين.");
 
     state.settings = Object.assign(state.settings, data.settings || {});
-    sel.innerHTML  = `<option value="" disabled selected>اختر اسم المستخدم من القائمة...</option>`;
-
-    (data.users || []).forEach(u => {
-      const opt = document.createElement("option");
-      opt.value       = u.name;
-      opt.textContent = `${u.name} (${u.title || u.role})`;
-      sel.appendChild(opt);
-    });
-
-    if (data.users && data.users.length === 1) sel.selectedIndex = 1;
+    populateLoginSelectUsers(data.users || []);
+    try {
+      localStorage.setItem(PUBLIC_USERS_CACHE_KEY, JSON.stringify({
+        users:    data.users || [],
+        settings: data.settings || {}
+      }));
+    } catch (e) {}
   } catch (err) {
-    showAlert("loginAlert", "تعذر الاتصال بخادم المنظومة، يرجى التحقق من الاتصال بالإنترنت وإعادة المحاولة.");
-    sel.innerHTML = `<option value="" disabled selected>تعذر التحميل — أعد تحديث الصفحة</option>`;
+    if (!hadCache) {
+      showAlert("loginAlert", "تعذر الاتصال بخادم المنظومة، يرجى التحقق من الاتصال بالإنترنت وإعادة المحاولة.");
+      if (sel) sel.innerHTML = `<option value="" disabled selected>تعذر التحميل — أعد تحديث الصفحة</option>`;
+    }
   }
 }
 
@@ -584,10 +762,13 @@ async function handleLogin(e) {
     const stagInput = document.getElementById("stagnantDaysInput");
     if (stagInput) stagInput.value = state.settings.stagnantDays || 30;
 
-    applyUserPermissionsUI();
+    applyUserPermissionsUI(true);
     if (typeof restoreCartsUI === "function")        restoreCartsUI();
     if (typeof restoreInvoiceDraftUI === "function") restoreInvoiceDraftUI();
     if (typeof restorePrqDraftUI === "function")     restorePrqDraftUI();
+    if (typeof restoreBreqDraftUI === "function")    restoreBreqDraftUI();
+    if (typeof restoreConDraftUI === "function")     restoreConDraftUI();
+    if (typeof restoreConSendDraftUI === "function") restoreConSendDraftUI();
 
     renderAllViews();
     resetIdleTimer();
@@ -606,10 +787,13 @@ async function handleLogin(e) {
 function handleLogout(isIdle) {
   clearTimeout(idleTimer);
   stopAutoSync();
+  closeFloatingActionMenu();
   state.user        = null;
   state.pin         = "";
   state.permissions = {};
+  state.changeToken = "";
   document.title    = BASE_DOC_TITLE;
+  document.querySelectorAll(".modal-overlay").forEach(m => { m.style.display = "none"; });
   document.getElementById("appView").style.display   = "none";
   document.getElementById("loginView").style.display = "flex";
 
@@ -630,19 +814,52 @@ function resetIdleTimer() {
   idleTimer = setTimeout(() => handleLogout(true), ms);
 }
 
+function getAutoSyncIntervalMs() {
+  const sec      = Number(state.settings.autoSyncIntervalSec);
+  const cleanSec = (!isNaN(sec) && sec >= 10 && sec <= 300) ? Math.floor(sec) : 15;
+  return cleanSec * 1000;
+}
+
 function startAutoSync() {
   stopAutoSync();
-  state.lastAutoSyncAt = Date.now();
+  if (!state.user || document.hidden) return;
+  state.lastAutoSyncAt       = Date.now();
+  state.activeSyncIntervalMs = getAutoSyncIntervalMs();
   autoSyncTimer = setInterval(() => {
     if (!state.user || document.hidden || state.isBusy) return;
-    runSilentAutoSync();
-  }, AUTO_SYNC_INTERVAL_MS);
+    runLightweightCheck();
+  }, state.activeSyncIntervalMs);
 }
 
 function stopAutoSync() {
   if (autoSyncTimer) {
     clearInterval(autoSyncTimer);
     autoSyncTimer = null;
+  }
+}
+
+function ensureAutoSyncIntervalUpToDate() {
+  const targetMs = getAutoSyncIntervalMs();
+  if (state.user && !document.hidden && targetMs !== state.activeSyncIntervalMs) {
+    startAutoSync();
+  }
+}
+
+async function runLightweightCheck() {
+  if (!state.user || state.isBusy || state.isCheckingChanges || document.hidden) return;
+  state.isCheckingChanges = true;
+  try {
+    const res = await apiGet("checkChanges", {
+      userName:  state.user.name,
+      activeTab: state.activeTab || "inventory",
+      lastToken: state.changeToken || ""
+    });
+    if (res && res.ok && res.changed) {
+      await runSilentAutoSync();
+    }
+  } catch (e) {
+  } finally {
+    state.isCheckingChanges = false;
   }
 }
 
@@ -661,7 +878,8 @@ async function runSilentAutoSync() {
     }
     state.permissions = res.permissions || state.permissions;
     applySyncedPayload(res, false);
-    updateDynamicColumnHeaders();
+    applyUserPermissionsUI(false);
+    ensureAutoSyncIntervalUpToDate();
     renderAllViews();
   } catch (e) {}
 }
@@ -684,9 +902,10 @@ async function syncAllData(silent, forceRefresh) {
 
     state.permissions = res.permissions || state.permissions;
     applySyncedPayload(res, false);
-    updateDynamicColumnHeaders();
+    applyUserPermissionsUI(false);
+    ensureAutoSyncIntervalUpToDate();
     renderAllViews();
-    if (!silent) showToast("تمت المزامنة الفورية وتحديث كافة البيانات والإشعارات بنجاح.");
+    if (!silent) showToast("تمت المزامنة الفورية وتحديث كافة البيانات وخامات التسعير والإشعارات بنجاح.");
   } catch (err) {
     if (!silent) showToast("تعذر الاتصال بالخادم أثناء المزامنة.", true);
   } finally {
@@ -694,25 +913,70 @@ async function syncAllData(silent, forceRefresh) {
   }
 }
 
-function applySyncedPayload(res, isInitialLoad) {
-  state.settings        = Object.assign(state.settings, res.settings || {});
-  state.entities        = res.entities || [];
-  state.inventory       = res.inventory || [];
-  state.priceCatalog    = res.priceCatalog || [];
-  state.logs            = res.logs || [];
-  state.invoices        = res.invoices || [];
-  state.warehouseOrders = res.warehouseOrders || [];
-  state.billingRequests = res.billingRequests || [];
-  state.priceRequests   = res.priceRequests || [];
-  state.auditLogs       = res.auditLogs || [];
-  state.notifications   = res.notifications || [];
-  state.syncedAt        = res.syncedAt || "";
-  state.lastAutoSyncAt  = Date.now();
+async function loadOlderHistoryData() {
+  if (!state.user || state.isBusy) return;
+  startSteppedLoader("sync");
+  try {
+    const res = await apiPost({
+      action:   "loadOlderHistory",
+      userName: state.user.name,
+      pin:      state.pin
+    });
+    if (!res.ok) {
+      if (res.authError) { handleLogout(false); return; }
+      showToast(res.error || "تعذر تحميل السجل الأقدم.", true);
+      return;
+    }
+    if (Array.isArray(res.logs))      state.logs      = res.logs;
+    if (Array.isArray(res.auditLogs)) state.auditLogs = res.auditLogs;
+    state.hasMoreLogs  = Boolean(res.hasMoreLogs);
+    state.hasMoreAudit = Boolean(res.hasMoreAudit);
+    updateLoadOlderBtnUI();
+    if (typeof populateArchiveFilterDropdowns === "function") populateArchiveFilterDropdowns();
+    markAllTabsDirty();
+    renderActiveTabOnly();
+    showToast(`تم تحميل السجل الكامل بنجاح (${state.logs.length} حركة مخزنية).`);
+  } catch (err) {
+    showToast("تعذر الاتصال بالخادم أثناء تحميل السجل الأقدم.", true);
+  } finally {
+    stopSteppedLoader();
+  }
+}
 
+function updateLoadOlderBtnUI() {
+  const btn = document.getElementById("btnLoadOlderLogs");
+  if (btn) btn.style.display = (state.hasMoreLogs || state.hasMoreAudit) ? "inline-flex" : "none";
+}
+
+function applySyncedPayload(res, isInitialLoad) {
+  state.settings            = Object.assign(state.settings, res.settings || {});
+  state.entities            = res.entities || [];
+  state.inventory           = res.inventory || [];
+  state.priceCatalog        = res.priceCatalog || [];
+  state.logs                = res.logs || [];
+  state.hasMoreLogs         = Boolean(res.hasMoreLogs);
+  state.invoices            = res.invoices || [];
+  state.warehouseOrders     = res.warehouseOrders || [];
+  state.billingRequests     = res.billingRequests || [];
+  state.priceRequests       = res.priceRequests || [];
+  state.consumptionRequests = res.consumptionRequests || [];
+  if (res.pricingMaterials)   state.pricingMaterials   = res.pricingMaterials;
+  if (res.consumptionsByCode) state.consumptionsByCode = res.consumptionsByCode;
+  else if (!state.consumptionsByCode) state.consumptionsByCode = {};
+  state.auditLogs           = res.auditLogs || [];
+  state.hasMoreAudit        = Boolean(res.hasMoreAudit);
+  state.notifications       = res.notifications || [];
+  if (res.changeToken) state.changeToken = String(res.changeToken);
+  state.syncedAt            = res.syncedAt || "";
+  state.lastAutoSyncAt      = Date.now();
+
+  if (typeof invalidateConsumptionMatcherCache === "function") invalidateConsumptionMatcherCache();
   processIncomingNotifications(Boolean(isInitialLoad));
   rebuildLocalIndexes();
   refreshHeaderAndStaffDisplays();
   populateEntitiesDatalist();
+  populatePricingMaterialsDatalists();
+  updateLoadOlderBtnUI();
   if (typeof populateArchiveFilterDropdowns === "function") populateArchiveFilterDropdowns();
   if (typeof updateInvoiceSerialPreview === "function")     updateInvoiceSerialPreview();
 }
@@ -720,13 +984,19 @@ function applySyncedPayload(res, isInitialLoad) {
 function applyFastSyncPatch(patch) {
   if (!patch) return false;
 
+  if (patch.changeToken) state.changeToken = String(patch.changeToken);
   if (patch.settings) {
     state.settings = Object.assign(state.settings, patch.settings);
+    ensureAutoSyncIntervalUpToDate();
+  }
+  if (patch.permissions) {
+    state.permissions = patch.permissions;
   }
 
   if (patch.inventory !== undefined) {
     state.inventory = patch.inventory;
     rebuildLocalIndexes();
+    if (typeof invalidateConsumptionMatcherCache === "function") invalidateConsumptionMatcherCache();
   } else if (Array.isArray(patch.qtyUpdates) && patch.qtyUpdates.length > 0) {
     patch.qtyUpdates.forEach(u => {
       const rec = state.inventoryMap.get(u.code);
@@ -734,14 +1004,24 @@ function applyFastSyncPatch(patch) {
     });
   }
 
-  if (patch.entities        !== undefined) state.entities        = patch.entities;
-  if (patch.logs            !== undefined) state.logs            = patch.logs;
-  if (patch.invoices        !== undefined) state.invoices        = patch.invoices;
-  if (patch.warehouseOrders !== undefined) state.warehouseOrders = patch.warehouseOrders;
-  if (patch.billingRequests !== undefined) state.billingRequests = patch.billingRequests;
-  if (patch.priceRequests   !== undefined) state.priceRequests   = patch.priceRequests;
-  if (patch.auditLogs       !== undefined) state.auditLogs       = patch.auditLogs;
-  if (patch.notifications   !== undefined) {
+  if (patch.entities            !== undefined) state.entities            = patch.entities;
+  if (patch.logs                !== undefined) state.logs                = patch.logs;
+  if (patch.hasMoreLogs         !== undefined) state.hasMoreLogs         = Boolean(patch.hasMoreLogs);
+  if (patch.invoices            !== undefined) state.invoices            = patch.invoices;
+  if (patch.warehouseOrders     !== undefined) state.warehouseOrders     = patch.warehouseOrders;
+  if (patch.billingRequests     !== undefined) state.billingRequests     = patch.billingRequests;
+  if (patch.priceRequests       !== undefined) state.priceRequests       = patch.priceRequests;
+  if (patch.consumptionRequests !== undefined) state.consumptionRequests = patch.consumptionRequests;
+  if (patch.consumptionsByCode  !== undefined) {
+    state.consumptionsByCode = patch.consumptionsByCode || {};
+  }
+  if (patch.pricingMaterials    !== undefined) {
+    state.pricingMaterials = patch.pricingMaterials;
+    populatePricingMaterialsDatalists();
+  }
+  if (patch.auditLogs           !== undefined) state.auditLogs           = patch.auditLogs;
+  if (patch.hasMoreAudit        !== undefined) state.hasMoreAudit        = Boolean(patch.hasMoreAudit);
+  if (patch.notifications       !== undefined) {
     state.notifications = patch.notifications;
     processIncomingNotifications(false);
   }
@@ -753,11 +1033,12 @@ function applyFastSyncPatch(patch) {
     lastSyncEl.textContent = `آخر مزامنة للبيانات: ${formatStamp12h(state.syncedAt)}`;
   }
 
+  updateLoadOlderBtnUI();
   if (patch.entities !== undefined) populateEntitiesDatalist();
   if (patch.logs !== undefined && typeof populateArchiveFilterDropdowns === "function") {
     populateArchiveFilterDropdowns();
   }
-  updateDynamicColumnHeaders();
+  applyUserPermissionsUI(false);
   if (typeof updateInvoiceSerialPreview === "function") updateInvoiceSerialPreview();
 
   renderAllViews();
@@ -785,14 +1066,10 @@ function refreshHeaderAndStaffDisplays() {
   if (uTitleEl) uTitleEl.textContent = state.user.title || state.user.role;
   if (syncEl)   syncEl.textContent   = `آخر مزامنة للبيانات: ${formatStamp12h(state.syncedAt)}`;
 
-  const outStaff = document.getElementById("outStaffDisplay");
-  const inStaff  = document.getElementById("inStaffDisplay");
-  const invIss   = document.getElementById("invIssuerDisplay");
-  const prqReq   = document.getElementById("prqRequesterDisplay");
-  if (outStaff) outStaff.value = state.user.name;
-  if (inStaff)  inStaff.value  = state.user.name;
-  if (invIss)   invIss.value   = state.user.name;
-  if (prqReq)   prqReq.value   = state.user.name;
+  ["outStaffDisplay", "inStaffDisplay", "invIssuerDisplay", "prqRequesterDisplay", "breqRequesterDisplay", "conRequesterDisplay", "conSendOfficerDisplay"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = state.user.name;
+  });
 }
 
 function populateEntitiesDatalist() {
@@ -804,11 +1081,26 @@ function populateEntitiesDatalist() {
   (state.logs || []).forEach(l => { if (l.entity && l.entity.trim()) set.add(l.entity.trim()); });
   (state.invoices || []).forEach(inv => { if (inv.customer && inv.customer.trim()) set.add(inv.customer.trim()); });
   (state.priceRequests || []).forEach(prq => { if (prq.customer && prq.customer.trim()) set.add(prq.customer.trim()); });
+  (state.billingRequests || []).forEach(req => { if (req.entity && req.entity.trim()) set.add(req.entity.trim()); });
 
   dl.innerHTML = Array.from(set)
     .sort((a, b) => a.localeCompare(b, "ar"))
     .map(name => `<option value="${escapeAttr(name)}"></option>`)
     .join("");
+}
+
+function populatePricingMaterialsDatalists() {
+  const fabDl = document.getElementById("fabricsDatalist");
+  const fibDl = document.getElementById("fibersDatalist");
+  const mats  = state.pricingMaterials || { fabrics: [], fibers: [] };
+  if (fabDl) {
+    fabDl.innerHTML = (mats.fabrics || []).map(x => `<option value="${escapeAttr(x)}"></option>`).join("");
+  }
+  if (fibDl) {
+    const fibList = (mats.fibers || []).map(x => typeof normalizeFiberLabelClient === "function" ? normalizeFiberLabelClient(x) : x);
+    const uniqFib = Array.from(new Set(fibList.filter(Boolean)));
+    fibDl.innerHTML = uniqFib.map(x => `<option value="${escapeAttr(x)}"></option>`).join("");
+  }
 }
 
 function renderNotifications() {
@@ -838,9 +1130,14 @@ function renderNotifications() {
     convertPermitToInvoice: "تحويل إلى فاتورة",
     openInvoicesTab:        "عرض الفاتورة",
     openFinDecision:        "مراجعة وتسجيل الفاتورة",
-    openFinanceTab:         "عرض الإشعار",
-    openPriceReqPricing:    "تسعير الطلب الآن",
-    openPriceReqView:       "عرض وتحميل الأسعار"
+    openFinIncomingTab:     "عرض الطلبات الواردة",
+    openFinanceTab:         "عرض سجل الفوترة",
+    openFinBillReqTab:      "متابعة طلب الفوترة",
+    openPriceReqPricing:    "تسعير العرض الآن",
+    openPriceReqView:       "عرض وتحميل الأسعار",
+    openPermitView:         "معاينة الإذن",
+    openConEntry:           "تعبئة الاستهلاك الآن",
+    openConReport:          "معاينة تقرير الاستهلاك"
   };
 
   list.innerHTML = visible.map(n => {
@@ -923,6 +1220,11 @@ function handleNotificationClickById(notifId) {
       if (typeof openWarehouseDecisionModal === "function") openWarehouseDecisionModal(n.targetId);
       break;
 
+    case "openPermitView":
+      switchTab("archive");
+      if (typeof reprintPermitById === "function") reprintPermitById(n.targetId);
+      break;
+
     case "convertPermitToInvoice":
       if (typeof convertPermitToInvoice === "function") convertPermitToInvoice(n.targetId);
       else switchTab("sales-reqs");
@@ -939,12 +1241,13 @@ function handleNotificationClickById(notifId) {
     }
 
     case "openFinDecision":
-      switchTab("finance");
+      switchTab("fin-incoming");
       if (typeof openFinanceDecisionModal === "function") openFinanceDecisionModal(n.targetId);
       break;
 
+    case "openFinIncomingTab":
     case "openFinanceTab": {
-      switchTab("finance");
+      switchTab("fin-incoming");
       const noticesCard = document.getElementById("finBillingNoticesCard");
       if (noticesCard && noticesCard.style.display !== "none") {
         noticesCard.scrollIntoView({ behavior: "smooth" });
@@ -952,16 +1255,115 @@ function handleNotificationClickById(notifId) {
       break;
     }
 
+    case "openFinBillReqTab":
+      switchTab("fin-billing-req");
+      break;
+
     case "openPriceReqPricing":
-      switchTab("sales-prq");
+      if (state.permissions.canSeeIncomingPriceRequests) switchTab("sales-prq-incoming");
+      else switchTab("sales-prq");
       if (typeof openSalesPrqPricingModal === "function") openSalesPrqPricingModal(n.targetId);
       break;
 
     case "openPriceReqView":
-      switchTab("price-reqs");
+      if (state.permissions.department === "SALES") switchTab("sales-prq");
+      else switchTab("price-reqs");
       if (typeof openPriceReqPrintModalById === "function") openPriceReqPrintModalById(n.targetId);
       break;
+
+    case "openConEntry":
+      switchTab(state.permissions.department === "CONSUMPTION" ? "con-incoming" : "consumption");
+      if (typeof openConEntryModal === "function") openConEntryModal(n.targetId);
+      break;
+
+    case "openConReport":
+      switchTab(state.permissions.department === "CONSUMPTION" ? "con-reports" : "consumption");
+      if (typeof openConReportPrintModalById === "function") openConReportPrintModalById(n.targetId);
+      break;
   }
+}
+
+function registerActionMenu(menuKey, items) {
+  actionMenuRegistry.set(menuKey, Array.isArray(items) ? items : []);
+  return menuKey;
+}
+
+function renderActionMenuCell(primaryBtnHtml, menuKey, menuItems) {
+  const validItems = (menuItems || []).filter(Boolean);
+  if (validItems.length === 0) {
+    return `<div class="action-cell-group">${primaryBtnHtml || ""}</div>`;
+  }
+  registerActionMenu(menuKey, validItems);
+  const safeKey = escapeAttr(menuKey);
+  return `
+    <div class="action-cell-group">
+      ${primaryBtnHtml || ""}
+      <button type="button" class="action-more-btn" onclick="openFloatingActionMenu(this, '${safeKey}', event)" title="المزيد من الإجراءات">⋮ المزيد</button>
+    </div>
+  `;
+}
+
+function openFloatingActionMenu(triggerEl, menuKey, event) {
+  if (event) event.stopPropagation();
+  const menu  = document.getElementById("floatingActionMenu");
+  const items = actionMenuRegistry.get(menuKey);
+  if (!menu || !items || items.length === 0) return;
+
+  if (menu.style.display === "flex" && menu.dataset.activeKey === menuKey) {
+    closeFloatingActionMenu();
+    return;
+  }
+
+  menu.dataset.activeKey = menuKey;
+  menu.innerHTML = items.map((it, idx) => {
+    if (it.divider) return `<div class="floating-action-divider"></div>`;
+    const cls = it.cls ? ` ${it.cls}` : "";
+    return `
+      <button type="button" class="floating-action-item${cls}" onclick="executeFloatingAction('${escapeAttr(menuKey)}', ${idx})">
+        <span>${it.icon || "•"}</span>
+        <span>${escapeHtml(it.label)}</span>
+      </button>
+    `;
+  }).join("");
+
+  menu.style.visibility = "hidden";
+  menu.style.display    = "flex";
+
+  const rect = triggerEl.getBoundingClientRect();
+  const mw   = menu.offsetWidth  || 195;
+  const mh   = menu.offsetHeight || 160;
+  const vw   = window.innerWidth;
+  const vh   = window.innerHeight;
+
+  let left = rect.left;
+  if (left + mw > vw - 10) left = Math.max(10, rect.right - mw);
+  if (left < 10) left = 10;
+
+  let top = rect.bottom + 5;
+  if (top + mh > vh - 10) top = Math.max(10, rect.top - mh - 5);
+
+  menu.style.left       = `${Math.round(left)}px`;
+  menu.style.top        = `${Math.round(top)}px`;
+  menu.style.visibility = "visible";
+}
+
+function executeFloatingAction(menuKey, idx) {
+  const items = actionMenuRegistry.get(menuKey);
+  closeFloatingActionMenu();
+  if (!items || !items[idx]) return;
+  const act = items[idx].onClick;
+  if (typeof act === "function") {
+    act();
+  } else if (typeof act === "string" && act.trim()) {
+    try { (new Function(act))(); } catch (e) {}
+  }
+}
+
+function closeFloatingActionMenu() {
+  const menu = document.getElementById("floatingActionMenu");
+  if (!menu) return;
+  menu.style.display     = "none";
+  menu.dataset.activeKey = "";
 }
 
 function getInvoiceLifecycle(inv) {
@@ -1018,6 +1420,49 @@ function renderPriceReqStatusBadge(status, pricedBy, pricedAt, notes) {
   return html;
 }
 
+function renderPrqRoutingBadges(prq) {
+  const toSales   = (prq.sendToSales   || "نعم") === "نعم";
+  const toFinance = (prq.sendToFinance || "نعم") === "نعم";
+  const pills     = [];
+  if (toSales)   pills.push(`<span class="route-mini-badge route-sales">مبيعات</span>`);
+  if (toFinance) pills.push(`<span class="route-mini-badge route-fin">مالية</span>`);
+  if (!toSales && !toFinance) pills.push(`<span class="route-mini-badge route-none">بدون إرسال</span>`);
+  return `<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; justify-content:center;">${pills.join("")}</div>`;
+}
+
+function renderCollectionBadge(inv) {
+  if (!inv || inv.status === "ملغاة") return `<span style="color:var(--text-muted); font-size:11px;">-</span>`;
+  const st   = inv.collectionStatus || "لم يُحصّل";
+  const sym  = inv.currency === "USD" ? "$" : "EGP";
+  const paid = Number(inv.collectedAmount) || 0;
+  const rem  = Math.max(0, roundMoney((Number(inv.finalTotal) || 0) - paid));
+  let cls    = "coll-none";
+  if (st === "تم التحصيل بالكامل") cls = "coll-paid";
+  else if (st === "تحصيل جزئي")    cls = "coll-partial";
+
+  let html = `<span class="coll-badge ${cls}">${escapeHtml(st)}</span>`;
+  if (st === "تحصيل جزئي") {
+    html += `<div class="approver-sub">مُحصّل: <strong class="money-cell">${formatMoney(paid)} ${sym}</strong></div>`;
+    html += `<div class="approver-sub" style="color:var(--danger);">متبقي: <strong class="money-cell">${formatMoney(rem)} ${sym}</strong></div>`;
+  }
+  if (inv.paymentMethod) {
+    html += `<div class="approver-sub">${escapeHtml(inv.paymentMethod)}${inv.paymentDate ? ` (${escapeHtml(inv.paymentDate)})` : ""}</div>`;
+  }
+  return html;
+}
+
+function renderConsumptionStatusBadge(status, officerName, completedAt) {
+  let cls = "qty-low";
+  if (status === "تم تحديد الاستهلاك") cls = "qty-ok";
+  else if (status === "جاري العمل")    cls = "qty-con-prog";
+
+  let html = `<div class="approval-cell"><span class="qty-badge ${cls}" style="font-size:11.5px;">${escapeHtml(status || "بانتظار تحديد الاستهلاك")}</span>`;
+  if (officerName) html += `<div class="approver-sub">بواسطة: <strong>${escapeHtml(officerName)}</strong></div>`;
+  if (completedAt) html += `<div class="approver-sub">${escapeHtml(formatStamp12h(completedAt))}</div>`;
+  html += `</div>`;
+  return html;
+}
+
 function renderEmptyTableRow(colspan, icon, title, subtitle) {
   return `
     <tr>
@@ -1035,90 +1480,244 @@ function shouldShowFinanceInitialPriceCol() {
   return Boolean(state.settings.showFinanceInitialPrice) && (p.department === "FINANCE" || p.department === "DEV");
 }
 
+function shouldShowInventoryConsumptionCol() {
+  const p = state.permissions || {};
+  return p.department === "CONSUMPTION" || p.department === "DEV";
+}
+
 function updateDynamicColumnHeaders() {
   const p         = state.permissions || {};
   const thCost    = document.getElementById("thInvCostCol");
   const thFinInit = document.getElementById("thInvFinInitPriceCol");
+  const thConCol  = document.getElementById("thInvConsumptionCol");
   if (thCost)    thCost.style.display    = p.canSeeCost ? "table-cell" : "none";
   if (thFinInit) thFinInit.style.display = shouldShowFinanceInitialPriceCol() ? "table-cell" : "none";
+  if (thConCol)  thConCol.style.display  = shouldShowInventoryConsumptionCol() ? "table-cell" : "none";
 }
 
-function applyUserPermissionsUI() {
-  const p          = state.permissions;
+function getDepartmentTabsOrder() {
+  const p    = state.permissions || {};
+  const dept = p.department || "";
+
+  if (dept === "DEV") {
+    return [
+      { id: "inventory",          label: "📦 جرد المخزون" },
+      { id: "out",                label: "📤 إذن تسليم" },
+      { id: "wh-orders",          label: "🔔 طلبات التسليم الواردة" },
+      { id: "in",                 label: "📥 إضافة / مرتجع" },
+      { id: "archive",            label: "📋 أرشيف المخزن" },
+      { id: "fin-incoming",       label: "💼 طلبات الفوترة الواردة" },
+      { id: "finance",            label: "📑 سجل طلبات الفوترة" },
+      { id: "fin-billing-req",    label: "📨 إرسال طلب فوترة" },
+      { id: "price-reqs",         label: "🏷️ طلبات الأسعار" },
+      { id: "sales-prq-incoming", label: "🏷️ طلبات الأسعار الواردة" },
+      { id: "sales-prq",          label: "🏷️ سجل طلبات الأسعار" },
+      { id: "invoicing",          label: "🧾 إصدار فاتورة" },
+      { id: "sales-reqs",         label: "📨 طلبات الفوترة الواردة" },
+      { id: "invoices",           label: "📑 سجل الفواتير" },
+      { id: "consumption",        label: "🧵 طلبات الاستهلاك" },
+      { id: "con-send",           label: "📤 إرسال إستهلاكات منتجات" },
+      { id: "con-reports",        label: "📑 تقارير الاستهلاك" },
+      { id: "analytics",          label: "📊 التحليلات والركود" }
+    ];
+  }
+
+  if (dept === "WAREHOUSE") {
+    return [
+      { id: "inventory", label: "📦 جرد المخزون" },
+      { id: "wh-orders", label: "🔔 طلبات التسليم الواردة" },
+      { id: "out",       label: "📤 إذن تسليم" },
+      { id: "in",        label: "📥 إضافة / مرتجع" },
+      { id: "archive",   label: "📋 أرشيف المخزن" }
+    ];
+  }
+
+  if (dept === "SALES") {
+    const plan = [
+      { id: "inventory",  label: "📦 جرد المخزون" },
+      { id: "invoicing",  label: "🧾 إصدار فاتورة" },
+      { id: "sales-reqs", label: "📨 طلبات إصدار الفوترة" },
+      { id: "invoices",   label: "📑 سجل الفواتير المصدرة" }
+    ];
+    if (p.canSeeIncomingPriceRequests) {
+      plan.push({ id: "sales-prq-incoming", label: "🏷️ طلبات الأسعار الواردة" });
+    }
+    if (p.canCreatePriceRequests) {
+      plan.push({ id: "price-reqs", label: "🏷️ إرسال طلب أسعار" });
+    }
+    plan.push({ id: "sales-prq", label: "🏷️ سجل طلبات الأسعار" });
+    return plan;
+  }
+
+  if (dept === "FINANCE") {
+    return [
+      { id: "inventory",       label: "📦 جرد المخزون" },
+      { id: "fin-incoming",    label: "💼 طلبات الفوترة الواردة" },
+      { id: "finance",         label: "📑 سجل طلبات الفوترة" },
+      { id: "fin-billing-req", label: "📨 إرسال طلب فوترة" },
+      { id: "price-reqs",      label: "🏷️ إرسال طلب أسعار" }
+    ];
+  }
+
+  if (dept === "CONSUMPTION") {
+    return [
+      { id: "con-incoming", label: "🧵 طلبات الاستهلاك الواردة" },
+      { id: "con-send",     label: "📤 إرسال إستهلاكات منتجات" },
+      { id: "con-reports",  label: "📑 سجل تقارير الاستهلاك" },
+      { id: "inventory",    label: "📦 أصناف المفروشات" }
+    ];
+  }
+
+  return [{ id: "inventory", label: "📦 جرد المخزون" }];
+}
+
+function applyUserPermissionsUI(pickInitialTab) {
+  const p          = state.permissions || {};
   const isAllScope = p.divisionScope === "ALL";
+  const navTabsEl  = document.getElementById("mainNavTabs");
+  const plan       = getDepartmentTabsOrder();
+  const allowedIds = new Set(plan.map(t => t.id));
 
-  const tabVisibility = {
-    inventory:    Boolean(p.canViewInventory),
-    invoicing:    Boolean(p.canCreateInvoices),
-    invoices:     Boolean(p.canViewAllInvoices),
-    "sales-prq":  Boolean(p.canPriceRequests),
-    "sales-reqs": Boolean(p.canViewSalesRequests),
-    finance:      Boolean(p.canViewFinanceInvoices || p.canFinanceReview),
-    "price-reqs": Boolean(p.canCreatePriceRequests),
-    "wh-orders":  Boolean(p.canViewWarehouseOrders),
-    out:          Boolean(p.canWarehouseOps),
-    in:           Boolean(p.canWarehouseOps),
-    archive:      Boolean(p.canViewWarehouseLogs),
-    analytics:    Boolean(p.canViewAnalytics)
-  };
-
-  const tabBtnMap = {
-    inventory:    "navTabInventory",
-    invoicing:    "navTabInvoicing",
-    invoices:     "navTabInvoicesList",
-    "sales-prq":  "navTabSalesPriceReqs",
-    "sales-reqs": "navTabSalesReqs",
-    finance:      "navTabFinance",
-    "price-reqs": "navTabPriceReqs",
-    "wh-orders":  "navTabWhOrders",
-    out:          "navTabOut",
-    in:           "navTabIn",
-    archive:      "navTabArchive",
-    analytics:    "navTabAnalytics"
-  };
-
-  let visibleTabsCount = 0;
-  Object.keys(tabBtnMap).forEach(key => {
-    const el        = document.getElementById(tabBtnMap[key]);
-    const isVisible = Boolean(tabVisibility[key]);
-    if (isVisible) visibleTabsCount++;
-    if (el) el.style.display = isVisible ? "flex" : "none";
-  });
-
-  const navTabsEl = document.getElementById("mainNavTabs");
   if (navTabsEl) {
-    navTabsEl.style.display = (visibleTabsCount <= 1) ? "none" : "flex";
+    navTabsEl.querySelectorAll(".nav-tab").forEach(btn => {
+      btn.style.display = "none";
+    });
+    plan.forEach(item => {
+      const btn = navTabsEl.querySelector(`.nav-tab[data-tab="${item.id}"]`);
+      if (btn) {
+        const lbl = btn.querySelector(".tab-label-text");
+        if (lbl) lbl.textContent = item.label;
+        btn.style.display = "flex";
+        navTabsEl.appendChild(btn);
+      }
+    });
+    navTabsEl.style.display = (plan.length <= 1) ? "none" : "flex";
   }
 
   updateDynamicColumnHeaders();
 
-  const btnFinSet = document.getElementById("btnOpenFinancePricingSettings");
-  if (btnFinSet) btnFinSet.style.display = p.canManageFinanceSettings ? "inline-flex" : "none";
+  const btnHealth     = document.getElementById("btnOpenSystemHealth");
+  const btnAdmin      = document.getElementById("btnOpenAdminSettings");
+  const btnBulkUnpTop = document.getElementById("btnOpenBulkUnpricedConTop");
+  if (btnHealth)     btnHealth.style.display     = p.canMonitorSystem ? "inline-flex" : "none";
+  if (btnAdmin)      btnAdmin.style.display      = (p.canManageAdminSettings || p.canManageFinanceSettings) ? "inline-flex" : "none";
+  if (btnBulkUnpTop) btnBulkUnpTop.style.display = p.canCreateConsumptionRequests ? "inline-flex" : "none";
 
   ["btnOpenStockAdjTop", "btnOpenStockAdjArch"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = p.canStockAdjust ? "inline-flex" : "none";
   });
 
-  ["invDivFilterWrap", "whOrdersDivWrap", "salesPrqDivWrap", "invListDivWrap", "finDivWrap", "prqListDivWrap"].forEach(id => {
+  ["invDivFilterWrap", "whOrdersDivWrap", "salesPrqDivWrap", "salesPrqIncDivWrap", "invListDivWrap", "finIncDivWrap", "finDivWrap", "prqListDivWrap"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = isAllScope ? "block" : "none";
   });
 
-  let defaultTab = "inventory";
-  if (p.department === "WAREHOUSE") {
-    const hasPendingWh = (state.warehouseOrders || []).some(
-      o => (o.warehouseStatus === "بانتظار التسليم من المخازن" || o.warehouseStatus === "بانتظار الصرف من المخازن") && o.status !== "ملغاة"
-    );
-    defaultTab = hasPendingWh ? "wh-orders" : "inventory";
-  } else if (!tabVisibility[defaultTab]) {
-    defaultTab = Object.keys(tabVisibility).find(k => tabVisibility[k]) || "inventory";
+  const unpricedPill = document.querySelector('#tab-inventory .pill-btn[data-filter="unpriced"]');
+  if (unpricedPill) unpricedPill.style.display = (p.department === "CONSUMPTION") ? "none" : "inline-block";
+
+  const showConFilters = shouldShowInventoryConsumptionCol();
+  ["hasCon", "noCon"].forEach(fKey => {
+    const pill = document.querySelector(`#tab-inventory .pill-btn[data-filter="${fKey}"]`);
+    if (pill) pill.style.display = showConFilters ? "inline-block" : "none";
+  });
+  if (!showConFilters && (state.invFilter === "hasCon" || state.invFilter === "noCon")) {
+    state.invFilter = "inStock";
+    document.querySelectorAll("#tab-inventory .pill-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.filter === "inStock");
+    });
   }
 
-  switchTab(defaultTab);
+  const prqAdminWrap = document.getElementById("prqAdminControlsWrap");
+  if (prqAdminWrap) prqAdminWrap.style.display = p.canCreateDirectQuote ? "block" : "none";
+  const prqListCard = document.getElementById("prqListCard");
+  if (prqListCard) prqListCard.style.display = (p.department === "SALES") ? "none" : "block";
+
+  const showCostInInv = Boolean(p.canSeeCost);
+  ["invRatioGroup", "invSelCostWrap", "invTotalCostCard"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = showCostInInv ? "" : "none";
+  });
+  ["thInvCartCost", "thInvCartRatio"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = showCostInInv ? "table-cell" : "none";
+  });
+
+  if (pickInitialTab !== false || !allowedIds.has(state.activeTab)) {
+    let defaultTab = "inventory";
+    if (p.department === "WAREHOUSE") {
+      const hasPendingWh = (state.warehouseOrders || []).some(
+        o => (o.warehouseStatus === "بانتظار التسليم من المخازن" || o.warehouseStatus === "بانتظار الصرف من المخازن") && o.status !== "ملغاة"
+      );
+      defaultTab = hasPendingWh ? "wh-orders" : "inventory";
+    } else if (p.department === "FINANCE") {
+      const hasPendingFin = (state.invoices || []).some(
+        inv => inv.sendToFinance === "نعم" && inv.financeStatus === "بانتظار تسجيل الفاتورة" && inv.status !== "ملغاة"
+      );
+      defaultTab = hasPendingFin ? "fin-incoming" : "inventory";
+    } else if (p.department === "CONSUMPTION") {
+      const hasPendingCon = (state.consumptionRequests || []).some(
+        c => c.status === "بانتظار تحديد الاستهلاك" || c.status === "جاري العمل"
+      );
+      defaultTab = hasPendingCon ? "con-incoming" : "con-reports";
+    } else if (!allowedIds.has(defaultTab) && plan.length > 0) {
+      defaultTab = plan[0].id;
+    }
+    switchTab(defaultTab);
+  }
+}
+
+function markAllTabsDirty() {
+  Object.keys(TAB_LABELS_AR_MAP).forEach(k => state.dirtyTabs.add(k));
+}
+
+function renderTabByName(tabName) {
+  state.dirtyTabs.delete(tabName);
+  if (tabName === "inventory"          && typeof renderInventory === "function")            renderInventory();
+  if (tabName === "wh-orders"          && typeof renderWarehouseOrders === "function")      renderWarehouseOrders();
+  if (tabName === "sales-reqs"         && typeof renderSalesBillingRequests === "function") renderSalesBillingRequests();
+  if (tabName === "sales-prq-incoming" && typeof renderSalesPrqIncoming === "function")     renderSalesPrqIncoming();
+  if (tabName === "sales-prq"          && typeof renderSalesPriceRequests === "function")   renderSalesPriceRequests();
+  if (tabName === "invoicing"          && typeof renderInvoiceCart === "function")          renderInvoiceCart();
+  if (tabName === "invoices"           && typeof renderInvoicesList === "function")         renderInvoicesList();
+  if (tabName === "fin-incoming"       && typeof renderFinanceIncoming === "function")      renderFinanceIncoming();
+  if (tabName === "finance"            && typeof renderFinancePortal === "function")        renderFinancePortal();
+  if (tabName === "fin-billing-req") {
+    if (typeof renderBreqCart === "function")              renderBreqCart();
+    if (typeof renderFinBillingRequestsList === "function") renderFinBillingRequestsList();
+  }
+  if (tabName === "price-reqs") {
+    if (typeof renderPrqCart === "function")           renderPrqCart();
+    if (typeof renderPriceRequestsList === "function") renderPriceRequestsList();
+  }
+  if (tabName === "consumption") {
+    if (typeof renderConCart === "function")      renderConCart();
+    if (typeof renderConAdminList === "function") renderConAdminList();
+  }
+  if (tabName === "con-incoming" && typeof renderConIncoming === "function") renderConIncoming();
+  if (tabName === "con-send"     && typeof renderConSendView === "function") renderConSendView();
+  if (tabName === "con-reports"  && typeof renderConReports === "function")  renderConReports();
+  if (tabName === "out"          && typeof renderCart === "function")        renderCart("OUT");
+  if (tabName === "in"           && typeof renderCart === "function")        renderCart("IN");
+  if (tabName === "archive"      && typeof renderArchive === "function")     renderArchive();
+  if (tabName === "analytics") {
+    if (typeof renderAnalytics === "function")      renderAnalytics();
+    if (typeof renderStagnantReport === "function") renderStagnantReport();
+  }
+}
+
+function renderActiveTabOnly() {
+  renderTabByName(state.activeTab || "inventory");
 }
 
 function switchTab(tabName) {
+  closeFloatingActionMenu();
+  const navTabsEl = document.getElementById("mainNavTabs");
+  if (navTabsEl) {
+    const targetBtn = navTabsEl.querySelector(`.nav-tab[data-tab="${tabName}"]`);
+    if (targetBtn && targetBtn.style.display === "none") return;
+  }
+
   state.activeTab = tabName;
   document.querySelectorAll(".nav-tab").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.tab === tabName);
@@ -1127,53 +1726,20 @@ function switchTab(tabName) {
     panel.style.display = (panel.id === `tab-${tabName}`) ? "block" : "none";
   });
 
-  if (tabName === "inventory"  && typeof renderInventory === "function")            renderInventory();
-  if (tabName === "wh-orders"  && typeof renderWarehouseOrders === "function")      renderWarehouseOrders();
-  if (tabName === "sales-reqs" && typeof renderSalesBillingRequests === "function") renderSalesBillingRequests();
-  if (tabName === "sales-prq"  && typeof renderSalesPriceRequests === "function")   renderSalesPriceRequests();
-  if (tabName === "invoices"   && typeof renderInvoicesList === "function")         renderInvoicesList();
-  if (tabName === "finance"    && typeof renderFinancePortal === "function")        renderFinancePortal();
-  if (tabName === "price-reqs") {
-    if (typeof renderPrqCart === "function")           renderPrqCart();
-    if (typeof renderPriceRequestsList === "function") renderPriceRequestsList();
-  }
-  if (tabName === "archive"    && typeof renderArchive === "function")              renderArchive();
-  if (tabName === "analytics") {
-    if (typeof renderAnalytics === "function")      renderAnalytics();
-    if (typeof renderStagnantReport === "function") renderStagnantReport();
-  }
+  renderTabByName(tabName);
 }
 
 function renderAllViews() {
   renderNotifications();
   renderKPIs();
   updatePendingBadges();
-
-  if (state.permissions.canViewInventory       && typeof renderInventory === "function")            renderInventory();
-  if (state.permissions.canViewWarehouseOrders && typeof renderWarehouseOrders === "function")      renderWarehouseOrders();
-  if (state.permissions.canViewSalesRequests   && typeof renderSalesBillingRequests === "function") renderSalesBillingRequests();
-  if (state.permissions.canPriceRequests       && typeof renderSalesPriceRequests === "function")   renderSalesPriceRequests();
-  if (state.permissions.canCreateInvoices      && typeof renderInvoiceCart === "function")          renderInvoiceCart();
-  if (state.permissions.canViewAllInvoices     && typeof renderInvoicesList === "function")         renderInvoicesList();
-  if ((state.permissions.canViewFinanceInvoices || state.permissions.canFinanceReview) && typeof renderFinancePortal === "function") {
-    renderFinancePortal();
-  }
-  if (state.permissions.canCreatePriceRequests) {
-    if (typeof renderPrqCart === "function")           renderPrqCart();
-    if (typeof renderPriceRequestsList === "function") renderPriceRequestsList();
-  }
-  if (state.permissions.canWarehouseOps && typeof renderCart === "function") {
-    renderCart("OUT");
-    renderCart("IN");
-  }
-  if (state.permissions.canViewWarehouseLogs && typeof renderArchive === "function") renderArchive();
-  if (state.permissions.canViewAnalytics && state.activeTab === "analytics") {
-    if (typeof renderAnalytics === "function")      renderAnalytics();
-    if (typeof renderStagnantReport === "function") renderStagnantReport();
-  }
+  markAllTabsDirty();
+  renderActiveTabOnly();
 }
 
 function updatePendingBadges() {
+  const p = state.permissions || {};
+
   const pendingWh = (state.warehouseOrders || []).filter(
     o => (o.warehouseStatus === "بانتظار التسليم من المخازن" || o.warehouseStatus === "بانتظار الصرف من المخازن") && o.status !== "ملغاة"
   ).length;
@@ -1192,28 +1758,54 @@ function updatePendingBadges() {
     salesBadge.classList.toggle("alert-pill", pendingSalesReq > 0);
   }
 
-  const pendingSalesPrq = (state.priceRequests || []).filter(
-    r => r.status === "بانتظار التسعير"
-  ).length;
+  const curName = state.user ? state.user.name : "";
+  const pendingSalesPrq = (state.priceRequests || []).filter(r => {
+    if (r.status !== "بانتظار التسعير") return false;
+    if (p.department === "SALES" && r.requester === curName) return false;
+    return true;
+  }).length;
   const salesPrqBadge = document.getElementById("badgePendingSalesPrq");
   if (salesPrqBadge) {
     salesPrqBadge.textContent = pendingSalesPrq;
     salesPrqBadge.classList.toggle("alert-pill", pendingSalesPrq > 0);
   }
 
-  const pendingFin = (state.invoices || []).filter(
-    inv => inv.sendToFinance === "نعم" && inv.financeStatus === "بانتظار تسجيل الفاتورة" && inv.status !== "ملغاة"
+  const salesPrqLogBadge = document.getElementById("badgeSalesPrqLog");
+  if (salesPrqLogBadge) salesPrqLogBadge.textContent = (state.priceRequests || []).length;
+
+  const allFinInvoices = (state.invoices || []).filter(inv => inv.sendToFinance === "نعم");
+  const pendingFin     = allFinInvoices.filter(
+    inv => inv.financeStatus === "بانتظار تسجيل الفاتورة" && inv.status !== "ملغاة"
   ).length;
   const finBadge = document.getElementById("badgePendingFin");
   if (finBadge) {
     finBadge.textContent = pendingFin;
     finBadge.classList.toggle("alert-pill", pendingFin > 0);
   }
+  const finLogBadge = document.getElementById("badgeFinLog");
+  if (finLogBadge) finLogBadge.textContent = allFinInvoices.length;
 
-  const prqCartBadge = document.getElementById("badgeCartPrq");
-  if (prqCartBadge) {
-    prqCartBadge.textContent = (state.prqCart.items || []).length;
+  const pendingCon = (state.consumptionRequests || []).filter(
+    c => c.status === "بانتظار تحديد الاستهلاك" || c.status === "جاري العمل"
+  ).length;
+  const conPendBadge = document.getElementById("badgePendingCon");
+  if (conPendBadge) {
+    conPendBadge.textContent = pendingCon;
+    conPendBadge.classList.toggle("alert-pill", pendingCon > 0);
   }
+  const conRepBadge = document.getElementById("badgeConReports");
+  if (conRepBadge) {
+    conRepBadge.textContent = (state.consumptionRequests || []).filter(c => c.status === "تم تحديد الاستهلاك").length;
+  }
+
+  const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+  setTxt("badgeCartOut",     (state.carts.OUT.items || []).length);
+  setTxt("badgeCartIn",      (state.carts.IN.items || []).length);
+  setTxt("badgeCartInv",     (state.invoiceCart.items || []).length);
+  setTxt("badgeCartPrq",     (state.prqCart.items || []).length);
+  setTxt("badgeCartBreq",    (state.breqCart.items || []).length);
+  setTxt("badgeCartCon",     (state.conCart.items || []).length);
+  setTxt("badgeCartConSend", (state.conSendCart.items || []).length);
 }
 
 function renderKPIs() {
@@ -1224,6 +1816,38 @@ function renderKPIs() {
   const todayStr    = getServerTodayStr();
   const monthPrefix = todayStr.slice(0, 7);
   const cards       = [];
+
+  if (p.department === "CONSUMPTION") {
+    const conAll  = state.consumptionRequests || [];
+    const pendCon = conAll.filter(c => c.status === "بانتظار تحديد الاستهلاك").length;
+    const progCon = conAll.filter(c => c.status === "جاري العمل").length;
+    const doneCon = conAll.filter(c => c.status === "تم تحديد الاستهلاك").length;
+    const mats    = state.pricingMaterials || { fabrics: [], fibers: [] };
+
+    cards.push(`
+      <div class="kpi-card rose">
+        <div class="kpi-label">طلبات بانتظار الاستهلاك</div>
+        <div class="kpi-value">${pendCon}</div>
+        <div class="kpi-sub">جاري العمل عليها حالياً: <strong>${progCon}</strong></div>
+      </div>
+    `);
+    cards.push(`
+      <div class="kpi-card green">
+        <div class="kpi-label">تقارير استهلاك معتمدة</div>
+        <div class="kpi-value">${doneCon}</div>
+        <div class="kpi-sub">جاهزة للعرض والطباعة والتصدير</div>
+      </div>
+    `);
+    cards.push(`
+      <div class="kpi-card">
+        <div class="kpi-label">أصناف المفروشات (Nefertity)</div>
+        <div class="kpi-value">${(state.inventory || []).length.toLocaleString("en-US")}</div>
+        <div class="kpi-sub">الخامات النشطة: <strong>${(mats.fabrics || []).length}</strong> • الفايبر: <strong>${(mats.fibers || []).length}</strong></div>
+      </div>
+    `);
+    container.innerHTML = cards.join("");
+    return;
+  }
 
   const relevantInvoices = (p.department === "FINANCE")
     ? (state.invoices || []).filter(inv => inv.sendToFinance === "نعم")
@@ -1236,6 +1860,9 @@ function renderKPIs() {
   let completedCount   = 0;
   let inProgressCount  = 0;
   let rejectedCount    = 0;
+  let uncolEgp         = 0;
+  let uncolUsd         = 0;
+  let uncolCount       = 0;
 
   relevantInvoices.forEach(inv => {
     const lc = getInvoiceLifecycle(inv);
@@ -1248,6 +1875,15 @@ function renderKPIs() {
     if (inv.sendToFinance === "نعم") {
       if (inv.financeStatus === "بانتظار تسجيل الفاتورة") pendingFinCount++;
       if (inv.financeStatus === "تم تسجيل الفاتورة")      recordedFinCount++;
+      const colSt = inv.collectionStatus || "لم يُحصّل";
+      if (colSt !== "تم التحصيل بالكامل") {
+        const rem = Math.max(0, roundMoney((Number(inv.finalTotal) || 0) - (Number(inv.collectedAmount) || 0)));
+        if (rem > 0) {
+          uncolCount++;
+          if (inv.currency === "USD") uncolUsd += rem;
+          else uncolEgp += rem;
+        }
+      }
     }
 
     if (inv.date && inv.date.startsWith(monthPrefix)) {
@@ -1280,14 +1916,17 @@ function renderKPIs() {
       <div class="kpi-card amber">
         <div class="kpi-label">فواتير بانتظار التسجيل</div>
         <div class="kpi-value">${pendingFinCount}</div>
-        <div class="kpi-sub">${rejectedCount > 0 ? `توجد <strong>${rejectedCount}</strong> فاتورة مرفوضة للمراجعة` : "فواتير قيد الإجراء بالإدارة المالية"}</div>
+        <div class="kpi-sub">تم تسجيلها: <strong>${recordedFinCount}</strong>${rejectedCount > 0 ? ` • مرفوضة: <strong style="color:var(--danger);">${rejectedCount}</strong>` : ""}</div>
       </div>
     `);
+    const uncolText = uncolUsd > 0 && uncolEgp > 0
+      ? `${formatMoney(roundMoney(uncolEgp))} EGP | $${formatMoney(roundMoney(uncolUsd))}`
+      : (uncolUsd > 0 ? `$${formatMoney(roundMoney(uncolUsd))}` : `${formatMoney(roundMoney(uncolEgp))} EGP`);
     cards.push(`
-      <div class="kpi-card green">
-        <div class="kpi-label">فواتير مكتملة الدورة</div>
-        <div class="kpi-value">${completedCount}</div>
-        <div class="kpi-sub">تم تسجيلها مالياً وإتمام دورتها بالكامل</div>
+      <div class="kpi-card red">
+        <div class="kpi-label">إجمالي غير المُحصّل (حسابات العملاء)</div>
+        <div class="kpi-value" style="font-size:17px; direction:ltr; text-align:right;">${uncolText}</div>
+        <div class="kpi-sub">فواتير بانتظار السداد أو جزئية: <strong>${uncolCount}</strong></div>
       </div>
     `);
 
@@ -1341,9 +1980,9 @@ function renderKPIs() {
     ).length;
     cards.push(`
       <div class="kpi-card amber">
-        <div class="kpi-label">طلبات فوترة من المخازن</div>
+        <div class="kpi-label">طلبات الفوترة الواردة</div>
         <div class="kpi-value">${pendingReq}</div>
-        <div class="kpi-sub">أذونات تسليم بانتظار إصدار فاتورة</div>
+        <div class="kpi-sub">واردة من المخازن والإدارة المالية</div>
       </div>
     `);
   }
@@ -1352,9 +1991,9 @@ function renderKPIs() {
     const pendingPrq = (state.priceRequests || []).filter(r => r.status === "بانتظار التسعير").length;
     cards.push(`
       <div class="kpi-card teal">
-        <div class="kpi-label">طلبات أسعار بانتظار التسعير</div>
+        <div class="kpi-label">عروض أسعار بانتظار التسعير</div>
         <div class="kpi-value">${pendingPrq}</div>
-        <div class="kpi-sub">واردة من الإدارة المالية</div>
+        <div class="kpi-sub">طلبات واردة بانتظار اعتماد التسعير</div>
       </div>
     `);
   }
@@ -1403,11 +2042,12 @@ function renderKPIs() {
     `);
 
     if (p.department === "DEV") {
+      const pendingCon = (state.consumptionRequests || []).filter(c => c.status !== "تم تحديد الاستهلاك").length;
       cards.push(`
-        <div class="kpi-card teal">
-          <div class="kpi-label">موقف تسجيل الإدارة المالية</div>
-          <div class="kpi-value">${pendingFinCount}</div>
-          <div class="kpi-sub">بانتظار التسجيل • تم تسجيل <strong>${recordedFinCount}</strong></div>
+        <div class="kpi-card rose">
+          <div class="kpi-label">طلبات استهلاك المفروشات</div>
+          <div class="kpi-value">${pendingCon}</div>
+          <div class="kpi-sub">معلّقة / جاري العمل • معتمدة: <strong>${(state.consumptionRequests || []).length - pendingCon}</strong></div>
         </div>
       `);
     }
@@ -1416,25 +2056,223 @@ function renderKPIs() {
   container.innerHTML = cards.join("");
 }
 
-function openFinancePricingSettingsModal() {
-  if (!state.permissions.canManageFinanceSettings) return;
-  hideAlert("finSetAlert");
-
-  const show  = Boolean(state.settings.showFinanceInitialPrice);
-  const ratio = Number(state.settings.financePriceRatio) || 0.75;
-
-  document.getElementById("chkFinShowInitPrice").checked = show;
-  document.getElementById("inputFinPriceRatio").value    = ratio;
-  updateFinPricingPreview();
-  document.getElementById("finPricingSettingsModal").style.display = "flex";
+function openChangePinModal() {
+  hideAlert("changePinAlert");
+  ["oldPinInput", "newPinInput", "confirmPinInput"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  const modal = document.getElementById("changePinModal");
+  if (modal) modal.style.display = "flex";
+  document.getElementById("oldPinInput")?.focus();
 }
+
+async function submitChangePin(e) {
+  if (e) e.preventDefault();
+  if (state.isBusy) return;
+  hideAlert("changePinAlert");
+
+  const oldPin     = (document.getElementById("oldPinInput")?.value || "").trim();
+  const newPin     = (document.getElementById("newPinInput")?.value || "").trim();
+  const confirmPin = (document.getElementById("confirmPinInput")?.value || "").trim();
+
+  if (!oldPin || oldPin !== state.pin) {
+    showAlert("changePinAlert", "رمز الدخول الحالي غير صحيح.");
+    return;
+  }
+  if (!newPin || newPin.length < 4 || newPin.length > 20 || /\s/.test(newPin)) {
+    showAlert("changePinAlert", "يجب أن يتكون رمز الدخول الجديد من 4 إلى 20 رمزاً بدون مسافات.");
+    return;
+  }
+  if (newPin !== confirmPin) {
+    showAlert("changePinAlert", "تأكيد رمز الدخول الجديد غير مطابق.");
+    return;
+  }
+  if (newPin === oldPin) {
+    showAlert("changePinAlert", "رمز الدخول الجديد مطابق للرمز الحالي؛ يرجى اختيار رمز مختلف.");
+    return;
+  }
+
+  startSteppedLoader("pin");
+  try {
+    const res = await apiPost({
+      action:   "changePin",
+      userName: state.user.name,
+      pin:      oldPin,
+      newPin:   newPin
+    });
+    if (!res.ok) {
+      if (res.authError) { closeModal("changePinModal"); handleLogout(false); return; }
+      showAlert("changePinAlert", res.error || "تعذر تغيير رمز الدخول.");
+      return;
+    }
+    state.pin = newPin;
+    closeModal("changePinModal");
+    showToast(res.message || "تم تغيير رمز الدخول الشخصي بنجاح.");
+  } catch (err) {
+    showAlert("changePinAlert", "تعذر الاتصال بالخادم أثناء تغيير رمز الدخول.");
+  } finally {
+    stopSteppedLoader();
+  }
+}
+
+async function openSystemHealthModal() {
+  if (!state.permissions.canMonitorSystem) return;
+  hideAlert("healthAlert");
+  const modal = document.getElementById("systemHealthModal");
+  if (modal) modal.style.display = "flex";
+  await refreshSystemHealth();
+}
+
+async function refreshSystemHealth() {
+  hideAlert("healthAlert");
+  const tbody = document.getElementById("healthUsersBody");
+  if (tbody) {
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:18px; color:var(--text-muted); font-weight:700;">جاري جلب حالة المتصلين ومؤشرات كوتة جوجل...</td></tr>`;
+  }
+
+  try {
+    const res = await apiPost({
+      action:   "getSystemHealth",
+      userName: state.user.name,
+      pin:      state.pin
+    });
+    if (!res.ok) {
+      if (res.authError) { closeModal("systemHealthModal"); handleLogout(false); return; }
+      showAlert("healthAlert", res.error || "تعذر تحميل بيانات المتصلين والكوتة.");
+      return;
+    }
+
+    const q       = res.quota || {};
+    const kpiGrid = document.getElementById("healthKpiGrid");
+    if (kpiGrid) {
+      kpiGrid.innerHTML = `
+        <div class="health-kpi-box green">
+          <div class="health-kpi-label">المتصلون الآن</div>
+          <div class="health-kpi-val">${res.onlineCount || 0} / ${res.totalUsers || 0}</div>
+        </div>
+        <div class="health-kpi-box teal">
+          <div class="health-kpi-label">المتبقي التقديري من الكوتة</div>
+          <div class="health-kpi-val">${Number(q.remainingMinutes || 0).toFixed(1)} دقيقة</div>
+        </div>
+        <div class="health-kpi-box amber">
+          <div class="health-kpi-label">نسبة التوفير عبر Cache</div>
+          <div class="health-kpi-val">${Number(q.cacheSavingsPercent || 0).toFixed(1)}%</div>
+        </div>
+        <div class="health-kpi-box">
+          <div class="health-kpi-label">التزامن الحالي / الأقصى</div>
+          <div class="health-kpi-val">${q.concurrentNowEst || 0} / ${q.concurrentMax || 30}</div>
+        </div>
+      `;
+    }
+
+    const pct  = Math.min(100, Number(q.usedPercent) || 0);
+    const fill = document.getElementById("quotaBarFill");
+    if (fill) {
+      fill.style.width = `${pct}%`;
+      fill.className   = "quota-bar-fill " + (pct >= 80 ? "fill-danger" : (pct >= 55 ? "fill-warn" : "fill-ok"));
+    }
+
+    const sumTxt = document.getElementById("quotaSummaryText");
+    if (sumTxt) {
+      sumTxt.textContent = `المستهلك اليوم: ${Number(q.usedMinutes || 0).toFixed(2)} من ${q.limitMinutes || 90} دقيقة (${pct}%)`;
+    }
+
+    const statsRow = document.getElementById("quotaStatsRow");
+    if (statsRow) {
+      statsRow.innerHTML = `
+        <span class="quota-stat-chip">📄 طلبات فتحت الشيتات: ${q.heavyCalls || 0} (${Number(q.heavyMinutes || 0).toFixed(2)} د)</span>
+        <span class="quota-stat-chip">⚡ فحوصات خفيفة بالـ Cache: ${q.cacheChecks || 0}</span>
+        <span class="quota-stat-chip">⏱️ الفحص التلقائي: كل ${q.autoSyncIntervalSec || 15} ثانية</span>
+        <span class="quota-stat-chip">🕒 توقيت الخادم: ${escapeHtml(formatDateTime12h(res.serverDate || "", res.serverTime || ""))}</span>
+      `;
+    }
+
+    if (tbody) {
+      const list = res.users || [];
+      if (list.length === 0) {
+        tbody.innerHTML = renderEmptyTableRow(5, "👥", "لا يوجد مستخدمون نشطون", "");
+      } else {
+        tbody.innerHTML = list.map(u => {
+          const tabLabel = TAB_LABELS_AR_MAP[u.activeTab] || u.activeTab || "-";
+          const lastSeen = (u.lastSeenDate && u.lastSeenDate !== "-")
+            ? formatDateTime12h(u.lastSeenDate, u.lastSeenTime)
+            : "لم يسجل نشاط بعد";
+          return `
+            <tr>
+              <td><strong>${escapeHtml(u.name)}</strong></td>
+              <td>${escapeHtml(u.title)}</td>
+              <td style="text-align:center;">
+                <span class="presence-badge ${u.isOnline ? "online" : "offline"}">
+                  <span class="presence-dot"></span>${u.isOnline ? "متصل الآن" : "غير متصل"}
+                </span>
+              </td>
+              <td style="text-align:center; font-weight:700; color:var(--primary-blue);">${u.isOnline ? escapeHtml(tabLabel) : "-"}</td>
+              <td style="text-align:center; white-space:nowrap; font-size:12px;">${escapeHtml(lastSeen)}</td>
+            </tr>
+          `;
+        }).join("");
+      }
+    }
+  } catch (err) {
+    showAlert("healthAlert", "تعذر الاتصال بالخادم أثناء تحديث بيانات المتصلين والكوتة.");
+  }
+}
+
+function openAdminSettingsModal() {
+  if (!state.permissions.canManageAdminSettings && !state.permissions.canManageFinanceSettings) return;
+  hideAlert("adminSetAlert");
+
+  const showFin     = Boolean(state.settings.showFinanceInitialPrice);
+  const ratioFin    = Number(state.settings.financePriceRatio) || 0.75;
+  const showCost    = state.settings.showCostToSales !== false;
+  const prqMode     = state.settings.salesPrqMode || "receive_only";
+  const syncSec     = Number(state.settings.autoSyncIntervalSec) || 15;
+  const showOldCode = state.settings.showOldCodeDefault !== false;
+
+  const chkFin  = document.getElementById("chkFinShowInitPrice");
+  const inpRat  = document.getElementById("inputFinPriceRatio");
+  const chkCost = document.getElementById("chkShowCostToSales");
+  const inpSync = document.getElementById("inputAutoSyncSec");
+  const chkOld  = document.getElementById("chkShowOldCodeDefault");
+  if (chkFin)  chkFin.checked  = showFin;
+  if (inpRat)  inpRat.value    = ratioFin;
+  if (chkCost) chkCost.checked = showCost;
+  if (inpSync) inpSync.value   = syncSec;
+  if (chkOld)  chkOld.checked  = showOldCode;
+
+  document.querySelectorAll('input[name="salesPrqModeRadio"]').forEach(r => {
+    r.checked = (r.value === prqMode);
+  });
+
+  updateAdminSettingsPreview();
+  highlightAutoSyncPresets();
+  const modal = document.getElementById("adminSettingsModal");
+  if (modal) modal.style.display = "flex";
+}
+
+function openFinancePricingSettingsModal() { openAdminSettingsModal(); }
 
 function setFinPricingRatioPreset(val) {
-  document.getElementById("inputFinPriceRatio").value = val;
-  updateFinPricingPreview();
+  const inp = document.getElementById("inputFinPriceRatio");
+  if (inp) inp.value = val;
+  updateAdminSettingsPreview();
 }
 
-function updateFinPricingPreview() {
+function setAutoSyncPreset(sec) {
+  const inp = document.getElementById("inputAutoSyncSec");
+  if (inp) inp.value = sec;
+  highlightAutoSyncPresets();
+}
+
+function highlightAutoSyncPresets() {
+  const cur = Number(document.getElementById("inputAutoSyncSec")?.value) || 15;
+  document.querySelectorAll("#autoSyncPresetBar .pill-btn").forEach(btn => {
+    btn.classList.toggle("ratio-active", Number(btn.dataset.sec) === cur);
+  });
+}
+
+function updateAdminSettingsPreview() {
   const show  = Boolean(document.getElementById("chkFinShowInitPrice")?.checked);
   const ratio = Number(document.getElementById("inputFinPriceRatio")?.value) || 0.75;
   const box   = document.getElementById("finSetPreviewBox");
@@ -1457,42 +2295,59 @@ function updateFinPricingPreview() {
   }
 }
 
-async function saveFinancePricingSettings() {
-  hideAlert("finSetAlert");
-  const show  = Boolean(document.getElementById("chkFinShowInitPrice")?.checked);
-  const ratio = Number(document.getElementById("inputFinPriceRatio")?.value);
+function updateFinPricingPreview() { updateAdminSettingsPreview(); }
 
-  if (isNaN(ratio) || ratio <= 0.05 || ratio > 2) {
-    showAlert("finSetAlert", "يرجى إدخال نسبة تسعير صالحة أكبر من 0.05 وحتى 2.00.");
+async function saveAdminSettings() {
+  hideAlert("adminSetAlert");
+  const showFin       = Boolean(document.getElementById("chkFinShowInitPrice")?.checked);
+  const ratioFin      = Number(document.getElementById("inputFinPriceRatio")?.value);
+  const showCostSales = Boolean(document.getElementById("chkShowCostToSales")?.checked);
+  const modeRadio     = document.querySelector('input[name="salesPrqModeRadio"]:checked');
+  const salesPrqMode  = modeRadio ? modeRadio.value : "receive_only";
+  const autoSyncSec   = Math.floor(Number(document.getElementById("inputAutoSyncSec")?.value));
+  const showOldCode   = Boolean(document.getElementById("chkShowOldCodeDefault")?.checked);
+
+  if (isNaN(ratioFin) || ratioFin <= 0.05 || ratioFin > 2) {
+    showAlert("adminSetAlert", "يرجى إدخال نسبة تسعير صالحة للإدارة المالية (أكبر من 0.05 وحتى 2.00).");
+    return;
+  }
+  if (isNaN(autoSyncSec) || autoSyncSec < 10 || autoSyncSec > 300) {
+    showAlert("adminSetAlert", "يجب أن تكون مدة المزامنة التلقائية بين 10 و 300 ثانية.");
     return;
   }
 
   startSteppedLoader("financeSettings");
   try {
     const res = await apiPost({
-      action:                  "saveFinancePricingSettings",
+      action:                  "saveAdminSettings",
       userName:                state.user.name,
       pin:                     state.pin,
-      showFinanceInitialPrice: show,
-      financePriceRatio:       ratio
+      showFinanceInitialPrice: showFin,
+      financePriceRatio:       ratioFin,
+      showCostToSales:         showCostSales,
+      salesPrqMode:            salesPrqMode,
+      autoSyncIntervalSec:     autoSyncSec,
+      showOldCodeDefault:      showOldCode
     });
 
     if (!res.ok) {
-      if (res.authError) { closeModal("finPricingSettingsModal"); handleLogout(false); return; }
-      showAlert("finSetAlert", res.error || "تعذر حفظ إعدادات التسعير.");
+      if (res.authError) { closeModal("adminSettingsModal"); handleLogout(false); return; }
+      showAlert("adminSetAlert", res.error || "تعذر حفظ الإعدادات.");
       return;
     }
 
-    closeModal("finPricingSettingsModal");
+    closeModal("adminSettingsModal");
     if (res.syncPatch) applyFastSyncPatch(res.syncPatch);
-    else await syncAllData(true);
-    showToast(res.message);
+    else await syncAllData(true, true);
+    showToast(res.message || "تم حفظ وتطبيق إعدادات النظام والصلاحيات بنجاح.");
   } catch (err) {
-    showAlert("finSetAlert", "تعذر الاتصال بالخادم أثناء حفظ الإعدادات، يرجى المحاولة مجدداً.");
+    showAlert("adminSetAlert", "تعذر الاتصال بالخادم أثناء حفظ الإعدادات، يرجى المحاولة مجدداً.");
   } finally {
     stopSteppedLoader();
   }
 }
+
+function saveFinancePricingSettings() { return saveAdminSettings(); }
 
 function openSingleAddModal(target) {
   state.singleAddTarget       = target;
@@ -1500,21 +2355,38 @@ function openSingleAddModal(target) {
   hideAlert("singleAddAlert");
 
   const titleMap = {
-    INV: "➕ إضافة كود سريع إلى الفاتورة",
-    OUT: "➕ إضافة كود سريع إلى إذن التسليم",
-    IN:  "➕ إضافة كود سريع إلى إذن الإضافة / المرتجع",
-    PRQ: "➕ إضافة كود سريع إلى طلب الأسعار"
+    INV:      "➕ إضافة كود سريع إلى الفاتورة",
+    OUT:      "➕ إضافة كود سريع إلى إذن التسليم",
+    IN:       "➕ إضافة كود سريع إلى إذن الإضافة / المرتجع",
+    PRQ:      "➕ إضافة كود سريع إلى عرض الأسعار",
+    BREQ:     "➕ إضافة كود سريع إلى طلب الفوترة",
+    CON:      "➕ إضافة منتج مفروشات إلى طلب الاستهلاك",
+    CON_SEND: "➕ إضافة منتج مفروشات إلى إرسال الاستهلاكات"
   };
 
-  document.getElementById("singleAddTitle").textContent       = titleMap[target] || "➕ إضافة كود سريع";
-  document.getElementById("singleAddInput").value             = "";
-  document.getElementById("singleAddQty").value               = 1;
-  document.getElementById("singleAddCostInput").value         = "";
-  document.getElementById("singleAddPreview").style.display   = "none";
-  document.getElementById("singleAddAcList").style.display    = "none";
-  document.getElementById("singleAddCostWrap").style.display  = (target === "INV" && state.permissions.canSeeCost) ? "block" : "none";
-  document.getElementById("singleAddModal").style.display     = "flex";
+  document.getElementById("singleAddTitle").textContent     = titleMap[target] || "➕ إضافة كود سريع";
+  document.getElementById("singleAddInput").value           = "";
+  document.getElementById("singleAddQty").value             = 1;
+  document.getElementById("singleAddCostInput").value       = "";
+  document.getElementById("singleAddNoteInput").value       = "";
+  document.getElementById("singleAddPreview").style.display = "none";
+  document.getElementById("singleAddAcList").style.display  = "none";
+
+  const isCon        = target === "CON" || target === "CON_SEND";
+  const showCostWrap = (target === "INV" && state.permissions.canSeeCost)
+    || (target === "PRQ" && state.permissions.canCreateDirectQuote && Boolean(state.prqCart.directQuote));
+
+  document.getElementById("singleAddQtyWrap").style.display  = isCon ? "none" : "block";
+  document.getElementById("singleAddCostWrap").style.display = showCostWrap ? "block" : "none";
+  document.getElementById("singleAddNoteWrap").style.display = (target === "CON") ? "block" : "none";
+  document.getElementById("singleAddModal").style.display    = "flex";
   document.getElementById("singleAddInput").focus();
+}
+
+function getSourceListForTarget(target) {
+  if (target === "CON" || target === "CON_SEND") return (state.inventory || []).filter(i => i.division === "Nefertity");
+  if (target === "PRQ" || target === "BREQ") return getPriceCatalogItems();
+  return state.inventory || [];
 }
 
 function searchSingleAddItems() {
@@ -1523,10 +2395,10 @@ function searchSingleAddItems() {
   if (!listEl) return;
   if (!rawQ) { listEl.style.display = "none"; return; }
 
-  const isPrq   = state.singleAddTarget === "PRQ";
-  const list    = isPrq ? getPriceCatalogItems() : state.inventory;
-  const tokens  = rawQ.split(/\s+/).filter(Boolean);
-  const matches = [];
+  const isConTarget = state.singleAddTarget === "CON" || state.singleAddTarget === "CON_SEND";
+  const list        = getSourceListForTarget(state.singleAddTarget);
+  const tokens      = rawQ.split(/\s+/).filter(Boolean);
+  const matches     = [];
 
   for (let i = 0; i < list.length; i++) {
     const it  = list[i];
@@ -1542,9 +2414,15 @@ function searchSingleAddItems() {
   } else {
     listEl.innerHTML = matches.map(it => {
       const safeCode = escapeAttr(it.code);
-      const rightTag = isPrq
-        ? renderDivisionBadge(it.division)
-        : `<span class="qty-badge ${it.qty > 0 ? "qty-ok" : "qty-zero"}">متاح: ${it.qty}</span>`;
+      let rightTag;
+      if (isConTarget) {
+        const statusPill = (typeof renderConSearchStatusPill === "function") ? renderConSearchStatusPill(it.code) : "";
+        rightTag = `<div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px; flex-shrink:0;">${statusPill}${renderDivisionBadge(it.division)}</div>`;
+      } else if (state.singleAddTarget === "PRQ") {
+        rightTag = renderDivisionBadge(it.division);
+      } else {
+        rightTag = `<span class="qty-badge ${it.qty > 0 ? "qty-ok" : "qty-zero"}">متاح: ${it.qty}</span>`;
+      }
       return `
         <div class="ac-item" onclick="selectSingleAddItem('${safeCode}')">
           <div style="flex:1;">
@@ -1565,15 +2443,13 @@ function searchSingleAddItems() {
 function handleSingleAddKey(e) {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  const q     = (document.getElementById("singleAddInput")?.value || "").trim();
+  const q = (document.getElementById("singleAddInput")?.value || "").trim();
   if (!q) return;
 
-  const isPrq = state.singleAddTarget === "PRQ";
-  const map   = isPrq ? state.priceCatalogMap : state.inventoryMap;
-  const list  = isPrq ? getPriceCatalogItems() : state.inventory;
-
-  if (map.has(q)) {
-    selectSingleAddItem(q);
+  const list  = getSourceListForTarget(state.singleAddTarget);
+  const exact = list.find(it => it.code === q);
+  if (exact) {
+    selectSingleAddItem(exact.code);
     return;
   }
   const oldMatches = list.filter(it => (it.oldCode || "").toLowerCase() === q.toLowerCase());
@@ -1583,17 +2459,17 @@ function handleSingleAddKey(e) {
 }
 
 function selectSingleAddItem(code) {
-  const isPrq = state.singleAddTarget === "PRQ";
-  const map   = isPrq ? state.priceCatalogMap : state.inventoryMap;
-  const item  = map.get(code);
+  const list = getSourceListForTarget(state.singleAddTarget);
+  const item = list.find(it => it.code === code);
   if (!item) return;
 
   state.singleAddSelectedItem = item;
   document.getElementById("singleAddAcList").style.display = "none";
   document.getElementById("singleAddInput").value          = item.code;
 
-  const previewEl = document.getElementById("singleAddPreview");
-  const extraInfo = isPrq
+  const isPrqOrCon = state.singleAddTarget === "PRQ" || state.singleAddTarget === "CON" || state.singleAddTarget === "CON_SEND";
+  const previewEl  = document.getElementById("singleAddPreview");
+  const extraInfo  = isPrqOrCon
     ? renderDivisionBadge(item.division)
     : `<span class="qty-badge ${item.qty > 0 ? "qty-ok" : "qty-zero"}">المتاح: ${item.qty}</span>`;
 
@@ -1609,19 +2485,26 @@ function selectSingleAddItem(code) {
   `;
   previewEl.style.display = "block";
 
-  if (state.singleAddTarget === "INV" && state.permissions.canSeeCost) {
+  const showCostWrap = (state.singleAddTarget === "INV" && state.permissions.canSeeCost)
+    || (state.singleAddTarget === "PRQ" && state.permissions.canCreateDirectQuote && Boolean(state.prqCart.directQuote));
+  if (showCostWrap) {
     document.getElementById("singleAddCostInput").value = item.costEgp > 0 ? item.costEgp : "";
   }
-  document.getElementById("singleAddQty").focus();
-  document.getElementById("singleAddQty").select();
+
+  if (state.singleAddTarget === "CON") {
+    document.getElementById("singleAddNoteInput")?.focus();
+  } else if (state.singleAddTarget === "CON_SEND") {
+    document.getElementById("btnConfirmSingleAdd")?.focus();
+  } else {
+    document.getElementById("singleAddQty")?.focus();
+    document.getElementById("singleAddQty")?.select();
+  }
 }
 
 function confirmSingleAddCode() {
   hideAlert("singleAddAlert");
   const target = state.singleAddTarget;
-  const isPrq  = target === "PRQ";
-  const map    = isPrq ? state.priceCatalogMap : state.inventoryMap;
-  const list   = isPrq ? getPriceCatalogItems() : state.inventory;
+  const list   = getSourceListForTarget(target);
 
   let item = state.singleAddSelectedItem;
   if (!item) {
@@ -1630,7 +2513,7 @@ function confirmSingleAddCode() {
       showAlert("singleAddAlert", "يرجى إدخال كود المنتج أو اختياره من القائمة.");
       return;
     }
-    item = map.get(rawCode);
+    item = list.find(it => it.code === rawCode);
     if (!item) {
       const oldMatches = list.filter(it => (it.oldCode || "").toLowerCase() === rawCode.toLowerCase());
       if (oldMatches.length === 1) item = oldMatches[0];
@@ -1642,7 +2525,28 @@ function confirmSingleAddCode() {
   }
 
   if (!item) {
-    showAlert("singleAddAlert", "كود المنتج غير مسجل في قاعدة البيانات أو خارج نطاق قطاعك.");
+    showAlert("singleAddAlert", (target === "CON" || target === "CON_SEND")
+      ? "كود المنتج غير مسجل ضمن منتجات المفروشات (Nefertity)."
+      : "كود المنتج غير مسجل في قاعدة البيانات أو خارج نطاق قطاعك.");
+    return;
+  }
+
+  if (target === "CON") {
+    const note = (document.getElementById("singleAddNoteInput")?.value || "").trim();
+    if (typeof addBulkItemsToConCart === "function") {
+      addBulkItemsToConCart([{ code: item.code, requesterNote: note }]);
+    }
+    closeModal("singleAddModal");
+    showToast(`تمت إضافة المنتج (${item.code}) إلى طلب الاستهلاك بنجاح.`);
+    return;
+  }
+
+  if (target === "CON_SEND") {
+    if (typeof addBulkItemsToConSendCart === "function") {
+      addBulkItemsToConSendCart([{ code: item.code }]);
+    }
+    closeModal("singleAddModal");
+    showToast(`تمت إضافة المنتج (${item.code}) إلى قائمة إرسال الاستهلاكات بنجاح.`);
     return;
   }
 
@@ -1660,11 +2564,222 @@ function confirmSingleAddCode() {
     const errMsg = addDirectItemToPermitCart(target, item.code, qty);
     if (errMsg) { showAlert("singleAddAlert", errMsg); return; }
   } else if (target === "PRQ" && typeof addBulkItemsToPrqCart === "function") {
-    addBulkItemsToPrqCart([{ code: item.code, qty: roundQty(qty) }]);
+    const rawCost = document.getElementById("singleAddCostInput")?.value;
+    addBulkItemsToPrqCart([{ code: item.code, qty: roundQty(qty), customCost: rawCost }]);
+  } else if (target === "BREQ" && typeof addBulkItemsToBreqCart === "function") {
+    addBulkItemsToBreqCart([{ code: item.code, qty: roundQty(qty) }]);
   }
 
   closeModal("singleAddModal");
   showToast(`تمت إضافة الصنف (${item.code}) بكمية (${roundQty(qty)}) بنجاح.`);
+}
+
+function openBulkAddModal(target) {
+  state.bulkTarget      = target;
+  state.bulkParsedItems = [];
+  hideAlert("bulkAddAlert");
+
+  const titleMap = {
+    INV:      "📥 إضافة مجموعة أكواد إلى الفاتورة دفعة واحدة",
+    OUT:      "📥 إضافة مجموعة أكواد إلى إذن التسليم دفعة واحدة",
+    IN:       "📥 إضافة مجموعة أكواد إلى إذن الإضافة / المرتجع دفعة واحدة",
+    PRQ:      "📥 إضافة مجموعة أكواد إلى عرض الأسعار دفعة واحدة",
+    BREQ:     "📥 إضافة مجموعة أكواد إلى طلب الفوترة دفعة واحدة",
+    CON:      "📥 إضافة مجموعة أكواد مفروشات إلى طلب الاستهلاك دفعة واحدة",
+    CON_SEND: "📥 إضافة مجموعة أكواد مفروشات لإرسال الاستهلاكات دفعة واحدة"
+  };
+
+  const isCon = target === "CON" || target === "CON_SEND";
+  document.getElementById("bulkAddTitle").textContent     = titleMap[target] || "📥 إضافة مجموعة أكواد دفعة واحدة";
+  document.getElementById("bulkAddTextarea").value        = "";
+  document.getElementById("bulkPreviewBox").style.display = "none";
+  document.getElementById("btnConfirmBulkAdd").disabled   = true;
+
+  const hintBox = document.getElementById("bulkAddHintBox");
+  if (hintBox) {
+    hintBox.innerHTML = isCon
+      ? `الصق قائمة أكواد منتجات المفروشات (Nefertity) هنا — كل كود في سطر.<br>يدعم النظام <strong>كود المنتج الجديد</strong> و<strong>كود المنتج القديم</strong> تلقائياً.`
+      : `الصق قائمة الأكواد هنا (كل كود في سطر، أو انسخ عمودين من Excel: <strong>كود المنتج</strong> ثم <strong>الكمية</strong>).<br>يدعم النظام <strong>كود المنتج الجديد</strong> و<strong>كود المنتج القديم</strong> تلقائياً؛ وفي حال عدم كتابة كمية تُحتسب تلقائياً <strong>(1)</strong>.`;
+  }
+
+  const thAvail = document.getElementById("thBulkAvailCol");
+  const thQty   = document.getElementById("thBulkQtyCol");
+  if (thAvail) thAvail.style.display = (target === "PRQ" || isCon) ? "none" : "table-cell";
+  if (thQty)   thQty.style.display   = isCon ? "none" : "table-cell";
+
+  document.getElementById("bulkAddModal").style.display = "flex";
+  document.getElementById("bulkAddTextarea").focus();
+}
+
+function previewBulkCodes() {
+  hideAlert("bulkAddAlert");
+  const raw        = document.getElementById("bulkAddTextarea").value || "";
+  const lines      = raw.split(/\r?\n/).map(l => l.trim()).filter(l => l !== "");
+  const previewBox = document.getElementById("bulkPreviewBox");
+  const confirmBtn = document.getElementById("btnConfirmBulkAdd");
+
+  if (lines.length === 0) {
+    previewBox.style.display = "none";
+    confirmBtn.disabled      = true;
+    state.bulkParsedItems    = [];
+    return;
+  }
+
+  const isCon      = state.bulkTarget === "CON" || state.bulkTarget === "CON_SEND";
+  const isPrq      = state.bulkTarget === "PRQ";
+  const sourceList = getSourceListForTarget(state.bulkTarget);
+  const codeMap    = new Map();
+  const oldCodeIdx = new Map();
+
+  sourceList.forEach(it => {
+    codeMap.set(it.code, it);
+    const oc = (it.oldCode || "").trim().toLowerCase();
+    if (!oc || oc === "-") return;
+    if (!oldCodeIdx.has(oc)) oldCodeIdx.set(oc, []);
+    oldCodeIdx.get(oc).push(it);
+  });
+
+  const resolvedMap = new Map();
+  const problemRows = [];
+
+  lines.forEach(line => {
+    const cleanLine = normalizeArabicDigits(line);
+    const parts     = cleanLine.split(/[\t,;:\s]+/).filter(Boolean);
+    if (parts.length === 0) return;
+
+    const rawCode = parts[0].trim();
+    let qty = 1;
+    if (!isCon && parts.length >= 2) {
+      const parsed = Number(parts[1]);
+      qty = (!isNaN(parsed) && parsed > 0) ? parsed : 1;
+    }
+
+    let rec          = codeMap.get(rawCode);
+    let matchedByOld = false;
+
+    if (!rec) {
+      const oldMatches = oldCodeIdx.get(rawCode.toLowerCase()) || [];
+      if (oldMatches.length === 1) {
+        rec          = oldMatches[0];
+        matchedByOld = true;
+      } else if (oldMatches.length > 1) {
+        const choices = oldMatches.slice(0, 5).map(m => m.code).join("، ");
+        problemRows.push({
+          code:  rawCode,
+          desc:  `كود قديم مشترك بين عدة أصناف (${choices}) — يرجى إدخال الكود الجديد الدقيق`,
+          qty:   qty,
+          badge: "كود قديم مكرر",
+          rowBg: "#fffbeb"
+        });
+        return;
+      } else {
+        problemRows.push({
+          code:  rawCode,
+          desc:  isCon ? "كود غير مسجل ضمن أصناف المفروشات (Nefertity)" : "كود غير مسجل في قاعدة البيانات أو خارج نطاق قطاعك",
+          qty:   qty,
+          badge: "غير متاح",
+          rowBg: "#fef2f2"
+        });
+        return;
+      }
+    }
+
+    const prev = resolvedMap.get(rec.code);
+    if (prev) {
+      prev.qty = roundQty(prev.qty + qty);
+    } else {
+      resolvedMap.set(rec.code, { rec, qty: roundQty(qty), matchedByOld, inputCode: rawCode });
+    }
+  });
+
+  const requireStockCheck = (
+    state.bulkTarget === "OUT" ||
+    (state.bulkTarget === "INV" && state.invoiceCart.sendToWarehouse && !state.invoiceCart.sourcePermitId)
+  );
+
+  const validItems = [];
+  let errorCount   = problemRows.length;
+  const rowsHtml   = [];
+
+  problemRows.forEach(pr => {
+    rowsHtml.push(`
+      <tr style="background:${pr.rowBg};">
+        <td class="code-cell">${escapeHtml(pr.code)}</td>
+        <td style="color:var(--danger); font-size:12.5px;">${escapeHtml(pr.desc)}</td>
+        ${(isPrq || isCon) ? "" : `<td style="text-align:center;">-</td>`}
+        ${isCon ? "" : `<td style="text-align:center;">${pr.qty}</td>`}
+        <td style="text-align:center;"><span class="qty-badge qty-out">${escapeHtml(pr.badge)}</span></td>
+      </tr>
+    `);
+  });
+
+  for (const entry of resolvedMap.values()) {
+    const rec    = entry.rec;
+    const reqQty = entry.qty;
+
+    if (requireStockCheck && reqQty > rec.qty) {
+      errorCount++;
+      rowsHtml.push(`
+        <tr style="background:#fffbeb;">
+          <td class="code-cell">${escapeHtml(rec.code)}</td>
+          <td style="font-size:12.5px;">${escapeHtml(truncateText(rec.desc, 75))}</td>
+          <td style="text-align:center;"><span class="qty-badge qty-low">${rec.qty}</span></td>
+          <td style="text-align:center; font-weight:800; color:var(--danger);">${reqQty}</td>
+          <td style="text-align:center;"><span class="qty-badge qty-out">الرصيد غير كافٍ</span></td>
+        </tr>
+      `);
+      continue;
+    }
+
+    validItems.push(isCon ? { code: rec.code, requesterNote: "" } : { code: rec.code, qty: reqQty });
+    const matchTag = entry.matchedByOld
+      ? `<div style="font-size:10.5px; color:var(--accent-teal); font-weight:700;">مطابق بالكود القديم (${escapeHtml(entry.inputCode)})</div>`
+      : "";
+
+    rowsHtml.push(`
+      <tr>
+        <td class="code-cell">${escapeHtml(rec.code)}${matchTag}</td>
+        <td style="font-size:12.5px;">${escapeHtml(truncateText(rec.desc, 75))}</td>
+        ${(isPrq || isCon) ? "" : `<td style="text-align:center;"><span class="qty-badge ${rec.qty > 0 ? "qty-ok" : "qty-zero"}">${rec.qty}</span></td>`}
+        ${isCon ? "" : `<td style="text-align:center; font-weight:800;">${reqQty}</td>`}
+        <td style="text-align:center;"><span class="qty-badge qty-ok">جاهز للإضافة</span></td>
+      </tr>
+    `);
+  }
+
+  state.bulkParsedItems = validItems;
+  document.getElementById("bulkPreviewSummary").innerHTML =
+    `جاهز للإضافة: <strong style="color:var(--success);">${validItems.length}</strong> صنف` +
+    (errorCount > 0 ? ` • مستبعد لوجود ملاحظة: <strong style="color:var(--danger);">${errorCount}</strong> صنف` : "");
+  document.getElementById("bulkPreviewBody").innerHTML = rowsHtml.join("");
+  previewBox.style.display = "block";
+  confirmBtn.disabled      = validItems.length === 0;
+}
+
+function confirmBulkAddCodes() {
+  if (!state.bulkParsedItems || state.bulkParsedItems.length === 0) return;
+
+  let result = { added: 0, skipped: [] };
+  if (state.bulkTarget === "INV" && typeof addBulkItemsToInvoiceCart === "function") {
+    result = addBulkItemsToInvoiceCart(state.bulkParsedItems);
+  } else if ((state.bulkTarget === "OUT" || state.bulkTarget === "IN") && typeof addBulkItemsToPermitCart === "function") {
+    result = addBulkItemsToPermitCart(state.bulkTarget, state.bulkParsedItems);
+  } else if (state.bulkTarget === "PRQ" && typeof addBulkItemsToPrqCart === "function") {
+    result = addBulkItemsToPrqCart(state.bulkParsedItems);
+  } else if (state.bulkTarget === "BREQ" && typeof addBulkItemsToBreqCart === "function") {
+    result = addBulkItemsToBreqCart(state.bulkParsedItems);
+  } else if (state.bulkTarget === "CON" && typeof addBulkItemsToConCart === "function") {
+    result = addBulkItemsToConCart(state.bulkParsedItems);
+  } else if (state.bulkTarget === "CON_SEND" && typeof addBulkItemsToConSendCart === "function") {
+    result = addBulkItemsToConSendCart(state.bulkParsedItems);
+  }
+
+  closeModal("bulkAddModal");
+  if (result.skipped && result.skipped.length > 0) {
+    showToast(`تمت إضافة (${result.added}) صنف، وتم تجاوز (${result.skipped.length}) لوجود ملاحظة.`, true);
+  } else {
+    showToast(`تمت إضافة (${result.added}) صنف إلى القائمة بنجاح.`);
+  }
 }
 
 function openAuditTimeline(docId, refId) {
@@ -1702,9 +2817,9 @@ function openAuditTimeline(docId, refId) {
       <div class="timeline">
         ${ordered.map(ev => {
           let dotCls = "";
-          if (ev.status.includes("تم التسليم") || ev.status.includes("تم الصرف") || ev.status.includes("تم تسجيل") || ev.status.includes("تم التسعير") || ev.status === "معتمد") dotCls = "dot-ok";
+          if (ev.status.includes("تم التسليم") || ev.status.includes("تم الصرف") || ev.status.includes("تم تسجيل") || ev.status.includes("تم التسعير") || ev.status.includes("تم تحديد الاستهلاك") || ev.status.includes("تم التحصيل") || ev.status === "معتمد" || ev.status === "مطبّق") dotCls = "dot-ok";
           else if (ev.status.includes("رفض") || ev.status.includes("ملغ") || ev.status.includes("عكس")) dotCls = "dot-danger";
-          else if (ev.status.includes("بانتظار")) dotCls = "dot-warn";
+          else if (ev.status.includes("بانتظار") || ev.status.includes("جاري")) dotCls = "dot-warn";
 
           return `
             <div class="timeline-item">
@@ -1732,270 +2847,6 @@ function openAuditTimeline(docId, refId) {
   document.getElementById("auditTimelineModal").style.display = "flex";
 }
 
-function renderSafeQRCode(containerId, asciiText) {
-  const qrBox = document.getElementById(containerId);
-  if (!qrBox) return;
-  qrBox.innerHTML = "";
-  if (typeof QRCode === "undefined") return;
-
-  const safeText = (asciiText || "MEi-Group")
-    .toString()
-    .replace(/[^\x20-\x7E]/g, "")
-    .trim()
-    .slice(0, 95) || "MEi-Group";
-
-  try {
-    const tempDiv = document.createElement("div");
-    tempDiv.style.display = "none";
-    document.body.appendChild(tempDiv);
-
-    new QRCode(tempDiv, {
-      text:         safeText,
-      width:        70,
-      height:       70,
-      colorDark:    "#11294b",
-      colorLight:   "#ffffff",
-      correctLevel: QRCode.CorrectLevel ? QRCode.CorrectLevel.M : undefined
-    });
-
-    const canvas = tempDiv.querySelector("canvas");
-    if (canvas) {
-      const img  = document.createElement("img");
-      img.src    = canvas.toDataURL("image/png");
-      img.width  = 70;
-      img.height = 70;
-      img.alt    = "QR";
-      qrBox.appendChild(img);
-    } else {
-      const generatedImg = tempDiv.querySelector("img");
-      if (generatedImg) {
-        const img  = document.createElement("img");
-        img.src    = generatedImg.src;
-        img.width  = 70;
-        img.height = 70;
-        img.alt    = "QR";
-        qrBox.appendChild(img);
-      }
-    }
-
-    document.body.removeChild(tempDiv);
-  } catch (err) {
-    qrBox.innerHTML = `<div style="width:70px; height:70px; display:flex; align-items:center; justify-content:center; font-size:10px; color:#64748b; text-align:center;">MEi<br>QR</div>`;
-  }
-}
-
-function triggerCleanPrint(sourceContainerId) {
-  const sourceEl = document.getElementById(sourceContainerId);
-  const stageEl  = document.getElementById("printStage");
-  if (!sourceEl || !stageEl) return;
-
-  const clone = sourceEl.cloneNode(true);
-  clone.querySelectorAll(".permit-qr-box").forEach(box => {
-    box.querySelectorAll("canvas").forEach(c => c.remove());
-    const imgs = box.querySelectorAll("img");
-    for (let i = 1; i < imgs.length; i++) imgs[i].remove();
-  });
-
-  stageEl.innerHTML = "";
-  stageEl.appendChild(clone);
-
-  setTimeout(() => {
-    window.print();
-  }, 150);
-}
-
-window.addEventListener("afterprint", () => {
-  const stageEl = document.getElementById("printStage");
-  if (stageEl) stageEl.innerHTML = "";
-});
-
-function openBulkAddModal(target) {
-  state.bulkTarget      = target;
-  state.bulkParsedItems = [];
-  hideAlert("bulkAddAlert");
-
-  const titleMap = {
-    INV: "📥 إضافة مجموعة أكواد إلى الفاتورة دفعة واحدة",
-    OUT: "📥 إضافة مجموعة أكواد إلى إذن التسليم دفعة واحدة",
-    IN:  "📥 إضافة مجموعة أكواد إلى إذن الإضافة / المرتجع دفعة واحدة",
-    PRQ: "📥 إضافة مجموعة أكواد إلى طلب الأسعار دفعة واحدة"
-  };
-
-  document.getElementById("bulkAddTitle").textContent     = titleMap[target] || "📥 إضافة مجموعة أكواد دفعة واحدة";
-  document.getElementById("bulkAddTextarea").value        = "";
-  document.getElementById("bulkPreviewBox").style.display = "none";
-  document.getElementById("btnConfirmBulkAdd").disabled   = true;
-
-  const thAvail = document.getElementById("thBulkAvailCol");
-  if (thAvail) thAvail.style.display = (target === "PRQ") ? "none" : "table-cell";
-
-  document.getElementById("bulkAddModal").style.display = "flex";
-  document.getElementById("bulkAddTextarea").focus();
-}
-
-function previewBulkCodes() {
-  hideAlert("bulkAddAlert");
-  const raw        = document.getElementById("bulkAddTextarea").value || "";
-  const lines      = raw.split(/\r?\n/).map(l => l.trim()).filter(l => l !== "");
-  const previewBox = document.getElementById("bulkPreviewBox");
-  const confirmBtn = document.getElementById("btnConfirmBulkAdd");
-
-  if (lines.length === 0) {
-    previewBox.style.display = "none";
-    confirmBtn.disabled      = true;
-    state.bulkParsedItems    = [];
-    return;
-  }
-
-  const isPrq      = state.bulkTarget === "PRQ";
-  const sourceList = isPrq ? getPriceCatalogItems() : state.inventory;
-  const codeMap    = isPrq ? state.priceCatalogMap  : state.inventoryMap;
-
-  const oldCodeIndex = new Map();
-  sourceList.forEach(it => {
-    const oc = (it.oldCode || "").trim().toLowerCase();
-    if (!oc || oc === "-") return;
-    if (!oldCodeIndex.has(oc)) oldCodeIndex.set(oc, []);
-    oldCodeIndex.get(oc).push(it);
-  });
-
-  const resolvedMap = new Map();
-  const problemRows = [];
-
-  lines.forEach(line => {
-    const cleanLine = normalizeArabicDigits(line);
-    const parts     = cleanLine.split(/[\t,;:\s]+/).filter(Boolean);
-    if (parts.length === 0) return;
-
-    const rawCode = parts[0].trim();
-    let qty = 1;
-    if (parts.length >= 2) {
-      const parsed = Number(parts[1]);
-      qty = (!isNaN(parsed) && parsed > 0) ? parsed : 1;
-    }
-
-    let rec          = codeMap.get(rawCode);
-    let matchedByOld = false;
-
-    if (!rec) {
-      const oldMatches = oldCodeIndex.get(rawCode.toLowerCase()) || [];
-      if (oldMatches.length === 1) {
-        rec          = oldMatches[0];
-        matchedByOld = true;
-      } else if (oldMatches.length > 1) {
-        const choices = oldMatches.slice(0, 5).map(m => m.code).join("، ");
-        problemRows.push({
-          code:  rawCode,
-          desc:  `كود قديم مشترك بين عدة أصناف (${choices}) — يرجى إدخال الكود الجديد الدقيق`,
-          qty:   qty,
-          badge: "كود قديم مكرر",
-          rowBg: "#fffbeb"
-        });
-        return;
-      } else {
-        problemRows.push({
-          code:  rawCode,
-          desc:  "كود غير مسجل في قاعدة البيانات أو خارج نطاق قطاعك",
-          qty:   qty,
-          badge: "غير متاح",
-          rowBg: "#fef2f2"
-        });
-        return;
-      }
-    }
-
-    const prev = resolvedMap.get(rec.code);
-    if (prev) {
-      prev.qty = roundQty(prev.qty + qty);
-    } else {
-      resolvedMap.set(rec.code, { rec, qty: roundQty(qty), matchedByOld, inputCode: rawCode });
-    }
-  });
-
-  const requireStockCheck = (
-    state.bulkTarget === "OUT" ||
-    (state.bulkTarget === "INV" && state.invoiceCart.sendToWarehouse && !state.invoiceCart.sourcePermitId)
-  );
-
-  const validItems = [];
-  let errorCount   = problemRows.length;
-  const rowsHtml   = [];
-
-  problemRows.forEach(pr => {
-    rowsHtml.push(`
-      <tr style="background:${pr.rowBg};">
-        <td class="code-cell">${escapeHtml(pr.code)}</td>
-        <td style="color:var(--danger); font-size:12.5px;">${escapeHtml(pr.desc)}</td>
-        ${isPrq ? "" : `<td style="text-align:center;">-</td>`}
-        <td style="text-align:center;">${pr.qty}</td>
-        <td style="text-align:center;"><span class="qty-badge qty-out">${escapeHtml(pr.badge)}</span></td>
-      </tr>
-    `);
-  });
-
-  for (const entry of resolvedMap.values()) {
-    const rec    = entry.rec;
-    const reqQty = entry.qty;
-
-    if (requireStockCheck && reqQty > rec.qty) {
-      errorCount++;
-      rowsHtml.push(`
-        <tr style="background:#fffbeb;">
-          <td class="code-cell">${escapeHtml(rec.code)}</td>
-          <td style="font-size:12.5px;">${escapeHtml(truncateText(rec.desc, 75))}</td>
-          <td style="text-align:center;"><span class="qty-badge qty-low">${rec.qty}</span></td>
-          <td style="text-align:center; font-weight:800; color:var(--danger);">${reqQty}</td>
-          <td style="text-align:center;"><span class="qty-badge qty-out">الرصيد غير كافٍ</span></td>
-        </tr>
-      `);
-      continue;
-    }
-
-    validItems.push({ code: rec.code, qty: reqQty });
-    const matchTag = entry.matchedByOld
-      ? `<div style="font-size:10.5px; color:var(--accent-teal); font-weight:700;">مطابق بالكود القديم (${escapeHtml(entry.inputCode)})</div>`
-      : "";
-
-    rowsHtml.push(`
-      <tr>
-        <td class="code-cell">${escapeHtml(rec.code)}${matchTag}</td>
-        <td style="font-size:12.5px;">${escapeHtml(truncateText(rec.desc, 75))}</td>
-        ${isPrq ? "" : `<td style="text-align:center;"><span class="qty-badge ${rec.qty > 0 ? "qty-ok" : "qty-zero"}">${rec.qty}</span></td>`}
-        <td style="text-align:center; font-weight:800;">${reqQty}</td>
-        <td style="text-align:center;"><span class="qty-badge qty-ok">جاهز للإضافة</span></td>
-      </tr>
-    `);
-  }
-
-  state.bulkParsedItems = validItems;
-  document.getElementById("bulkPreviewSummary").innerHTML =
-    `جاهز للإضافة: <strong style="color:var(--success);">${validItems.length}</strong> صنف` +
-    (errorCount > 0 ? ` • مستبعد لوجود ملاحظة: <strong style="color:var(--danger);">${errorCount}</strong> صنف` : "");
-  document.getElementById("bulkPreviewBody").innerHTML = rowsHtml.join("");
-  previewBox.style.display = "block";
-  confirmBtn.disabled      = validItems.length === 0;
-}
-
-function confirmBulkAddCodes() {
-  if (!state.bulkParsedItems || state.bulkParsedItems.length === 0) return;
-
-  let result = { added: 0, skipped: [] };
-  if (state.bulkTarget === "INV" && typeof addBulkItemsToInvoiceCart === "function") {
-    result = addBulkItemsToInvoiceCart(state.bulkParsedItems);
-  } else if ((state.bulkTarget === "OUT" || state.bulkTarget === "IN") && typeof addBulkItemsToPermitCart === "function") {
-    result = addBulkItemsToPermitCart(state.bulkTarget, state.bulkParsedItems);
-  } else if (state.bulkTarget === "PRQ" && typeof addBulkItemsToPrqCart === "function") {
-    result = addBulkItemsToPrqCart(state.bulkParsedItems);
-  }
-
-  closeModal("bulkAddModal");
-  if (result.skipped && result.skipped.length > 0) {
-    showToast(`تمت إضافة (${result.added}) صنف، وتم تجاوز (${result.skipped.length}) لوجود ملاحظة.`, true);
-  } else {
-    showToast(`تمت إضافة (${result.added}) صنف إلى القائمة بنجاح.`);
-  }
-}
-
 function renderDivisionBadge(division) {
   if (division === "Nefertity") return `<span class="div-badge div-nefertity">Nefertity</span>`;
   if (division === "MEi")       return `<span class="div-badge div-mei">MEi</span>`;
@@ -2017,149 +2868,13 @@ function renderApprovalBadgeHtml(status, approver, approvedAt, notes) {
   return html;
 }
 
-async function exportExcelRTL({ fileName, sheetName, columns, rows, titleBanner, metaLines, summaryRow }) {
-  if (typeof ExcelJS === "undefined") {
-    showToast("مكتبة تصدير الإكسيل غير محملة حالياً، يرجى التحقق من الاتصال بالإنترنت.", true);
-    return;
-  }
-  if (!rows || rows.length === 0) {
-    showToast("لا توجد بيانات متاحة للتصدير حالياً.", true);
-    return;
-  }
-
-  startSteppedLoader("excel");
-  try {
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = "MEi Group - مجموعة المحمدين للتجارة والاستيراد والتصدير";
-    const sheet = workbook.addWorksheet(sheetName, { views: [{ rightToLeft: true }] });
-
-    const colCount = columns.length;
-    columns.forEach((col, i) => {
-      sheet.getColumn(i + 1).width = col.width || 18;
-    });
-
-    let currentRowIdx = 1;
-
-    if (titleBanner) {
-      sheet.mergeCells(currentRowIdx, 1, currentRowIdx, colCount);
-      const tCell = sheet.getCell(currentRowIdx, 1);
-      tCell.value = titleBanner;
-      tCell.fill  = { type: "pattern", pattern: "solid", fgColor: { argb: "FF11294B" } };
-      tCell.font  = { color: { argb: "FFFFFFFF" }, bold: true, size: 14, name: "Arial" };
-      tCell.alignment = { vertical: "middle", horizontal: "center" };
-      sheet.getRow(currentRowIdx).height = 34;
-      currentRowIdx++;
-    }
-
-    if (Array.isArray(metaLines) && metaLines.length > 0) {
-      metaLines.forEach(lineText => {
-        sheet.mergeCells(currentRowIdx, 1, currentRowIdx, colCount);
-        const mCell = sheet.getCell(currentRowIdx, 1);
-        mCell.value = lineText;
-        mCell.fill  = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
-        mCell.font  = { color: { argb: "FF11294B" }, bold: true, size: 11, name: "Arial" };
-        mCell.alignment = { vertical: "middle", horizontal: "right" };
-        sheet.getRow(currentRowIdx).height = 24;
-        currentRowIdx++;
-      });
-      currentRowIdx++;
-    }
-
-    const headerRow = sheet.getRow(currentRowIdx);
-    headerRow.height = 30;
-    columns.forEach((col, idx) => {
-      const cell = headerRow.getCell(idx + 1);
-      cell.value = col.header;
-      cell.fill  = { type: "pattern", pattern: "solid", fgColor: { argb: "FF11294B" } };
-      cell.font  = { color: { argb: "FFFFFFFF" }, bold: true, size: 12, name: "Arial" };
-      cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-      cell.border = {
-        top:    { style: "thin",   color: { argb: "FF11294B" } },
-        left:   { style: "thin",   color: { argb: "FF11294B" } },
-        bottom: { style: "medium", color: { argb: "FF761625" } },
-        right:  { style: "thin",   color: { argb: "FF11294B" } }
-      };
-    });
-    currentRowIdx++;
-
-    rows.forEach((rObj, rIdx) => {
-      const row = sheet.getRow(currentRowIdx);
-      columns.forEach((col, cIdx) => {
-        const cell = row.getCell(cIdx + 1);
-        cell.value = rObj[col.key] !== undefined ? rObj[col.key] : "";
-        cell.font  = { size: 11, name: "Arial" };
-        cell.alignment = { vertical: "middle", horizontal: col.align || "center", wrapText: true };
-        if (col.numFmt) cell.numFmt = col.numFmt;
-        if (rIdx % 2 === 1) {
-          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
-        }
-        cell.border = {
-          top:    { style: "thin", color: { argb: "FFD1D5DB" } },
-          left:   { style: "thin", color: { argb: "FFD1D5DB" } },
-          bottom: { style: "thin", color: { argb: "FFD1D5DB" } },
-          right:  { style: "thin", color: { argb: "FFD1D5DB" } }
-        };
-      });
-      currentRowIdx++;
-    });
-
-    if (summaryRow) {
-      const sRow = sheet.getRow(currentRowIdx);
-      sRow.height = 28;
-      columns.forEach((col, cIdx) => {
-        const cell = sRow.getCell(cIdx + 1);
-        cell.value = summaryRow[col.key] !== undefined ? summaryRow[col.key] : "";
-        cell.fill  = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEF2F2" } };
-        cell.font  = { color: { argb: "FF761625" }, bold: true, size: 12, name: "Arial" };
-        cell.alignment = { vertical: "middle", horizontal: col.align || "center" };
-        if (col.numFmt) cell.numFmt = col.numFmt;
-        cell.border = {
-          top:    { style: "medium", color: { argb: "FF11294B" } },
-          left:   { style: "thin",   color: { argb: "FFD1D5DB" } },
-          bottom: { style: "medium", color: { argb: "FF11294B" } },
-          right:  { style: "thin",   color: { argb: "FFD1D5DB" } }
-        };
-      });
-      currentRowIdx++;
-    }
-
-    currentRowIdx++;
-    sheet.mergeCells(currentRowIdx, 1, currentRowIdx, colCount);
-    const creditCell = sheet.getCell(currentRowIdx, 1);
-    creditCell.value = CREDIT_FOOTER_TEXT;
-    creditCell.fill  = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
-    creditCell.font  = { color: { argb: "FF11294B" }, bold: true, size: 10, name: "Arial" };
-    creditCell.alignment = { vertical: "middle", horizontal: "center" };
-    creditCell.border = {
-      top: { style: "thin", color: { argb: "FFCBD5E1" } }
-    };
-    sheet.getRow(currentRowIdx).height = 26;
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob   = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-    const link   = document.createElement("a");
-    link.href    = URL.createObjectURL(blob);
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(link.href);
-
-    showToast(`تم تصدير الملف (${fileName}) بنجاح.`);
-  } catch (err) {
-    showToast("حدث خطأ أثناء تجهيز ملف الإكسيل: " + err.message, true);
-  } finally {
-    stopSteppedLoader();
-  }
-}
-
 function formatTime12h(timeStr) {
   const s = (timeStr || "").toString().trim();
   if (!s) return "";
   if (s.includes("ص") || s.includes("م")) return s;
   const m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   if (!m) return s;
-  let h   = parseInt(m[1], 10);
+  let h     = parseInt(m[1], 10);
   const min = m[2];
   if (isNaN(h)) return s;
   const period = h >= 12 ? "م" : "ص";
@@ -2184,65 +2899,6 @@ function formatStamp12h(stampStr) {
   }
   if (/^\d{1,2}:\d{2}/.test(s)) return formatTime12h(s);
   return s;
-}
-
-function tafqeetArabic(amount, currency) {
-  const num      = Math.abs(Number(amount) || 0);
-  const intPart  = Math.floor(num);
-  const fracPart = Math.round((num - intPart) * 100);
-
-  const ones     = ["", "واحد", "اثنان", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة"];
-  const tens     = ["", "عشرة", "عشرون", "ثلاثون", "أربعون", "خمسون", "ستون", "سبعون", "ثمانون", "تسعون"];
-  const teens    = ["عشرة", "أحد عشر", "اثنا عشر", "ثلاثة عشر", "أربعة عشر", "خمسة عشر", "ستة عشر", "سبعة عشر", "ثمانية عشر", "تسعة عشر"];
-  const hundreds = ["", "مائة", "مائتان", "ثلاثمائة", "أربعمائة", "خمسمائة", "ستمائة", "سبعمائة", "ثمانمائة", "تسعمائة"];
-
-  function convertBelow1000(n) {
-    if (n === 0) return "";
-    const h   = Math.floor(n / 100);
-    const rem = n % 100;
-    const parts = [];
-    if (h > 0) parts.push(hundreds[h]);
-    if (rem > 0) {
-      if (rem < 10) parts.push(ones[rem]);
-      else if (rem < 20) parts.push(teens[rem - 10]);
-      else {
-        const t = Math.floor(rem / 10);
-        const o = rem % 10;
-        parts.push(o > 0 ? `${ones[o]} و${tens[t]}` : tens[t]);
-      }
-    }
-    return parts.join(" و");
-  }
-
-  function convertInt(n) {
-    if (n === 0) return "صفر";
-    const millions  = Math.floor(n / 1000000);
-    const thousands = Math.floor((n % 1000000) / 1000);
-    const rest      = n % 1000;
-    const parts     = [];
-
-    if (millions > 0) {
-      if (millions === 1) parts.push("مليون");
-      else if (millions === 2) parts.push("مليونان");
-      else if (millions <= 10) parts.push(`${convertBelow1000(millions)} ملايين`);
-      else parts.push(`${convertBelow1000(millions)} مليوناً`);
-    }
-    if (thousands > 0) {
-      if (thousands === 1) parts.push("ألف");
-      else if (thousands === 2) parts.push("ألفان");
-      else if (thousands <= 10) parts.push(`${convertBelow1000(thousands)} آلاف`);
-      else parts.push(`${convertBelow1000(thousands)} ألفاً`);
-    }
-    if (rest > 0) parts.push(convertBelow1000(rest));
-    return parts.join(" و");
-  }
-
-  const mainUnit = currency === "USD" ? "دولار أمريكي" : "جنيه مصري";
-  const subUnit  = currency === "USD" ? "سنت" : "قرش";
-
-  let text = `فقط ${convertInt(intPart)} ${mainUnit}`;
-  if (fracPart > 0) text += ` و${convertInt(fracPart)} ${subUnit}`;
-  return text + " لا غير.";
 }
 
 function closeModal(id) {
@@ -2281,7 +2937,7 @@ function normalizeArabicDigits(str) {
 function showAlert(id, msg) {
   const el = document.getElementById(id);
   if (!el) return;
-  el.textContent = msg;
+  el.textContent   = msg;
   el.style.display = "block";
 }
 
@@ -2294,9 +2950,9 @@ function hideAlert(id) {
 function showToast(msg, isErr) {
   const el = document.getElementById("toast");
   if (!el) return;
-  el.textContent = msg;
+  el.textContent      = msg;
   el.style.background = isErr ? "var(--primary-red)" : "var(--primary-blue)";
-  el.style.display = "block";
+  el.style.display    = "block";
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.style.display = "none"; }, 4500);
 }
