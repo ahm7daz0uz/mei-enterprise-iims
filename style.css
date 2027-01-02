@@ -1378,25 +1378,32 @@ tbody tr.row-selected { background: #eff6ff !important; }
 .con-send-grid { display: grid; grid-template-columns: 340px 1fr; gap: 20px; align-items: start; }
 
 .mode-switch {
-  display: inline-flex;
+  display: flex;
   background: #f1f5f9;
   padding: 4px;
   border-radius: 8px;
   margin-bottom: 14px;
   gap: 4px;
   width: 100%;
+  max-width: 100%;
 }
 
-.mode-switch.inline-switch { width: auto; margin-bottom: 0; flex-shrink: 0; }
+.mode-switch.inline-switch {
+  display: inline-flex;
+  width: auto;
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
 
 .mode-switch button {
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-width: 0;
   border: none;
   background: transparent;
-  padding: 8px 12px;
+  padding: 8px 8px;
   border-radius: 6px;
   font-family: 'Cairo', sans-serif;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--text-muted);
   cursor: pointer;
@@ -1407,12 +1414,17 @@ tbody tr.row-selected { background: #eff6ff !important; }
   gap: 5px;
 }
 
+.mode-switch.inline-switch button {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+}
+
 .mode-switch button.active { background: #fff; color: var(--primary-blue); box-shadow: 0 2px 5px rgba(0, 0, 0, 0.08); }
 .mode-switch.green button.active  { color: var(--success); }
 .mode-switch.purple button.active { color: var(--accent-purple); }
 .mode-switch.teal button.active   { color: var(--accent-teal); }
 .mode-switch.amber button.active  { color: var(--accent-amber); }
-.mode-switch.tri button           { padding: 8px 8px; font-size: 12.5px; }
+.mode-switch.tri button           { padding: 8px 6px; font-size: 12px; }
 
 .ratio-bar,
 .validity-bar {
@@ -1428,8 +1440,8 @@ tbody tr.row-selected { background: #eff6ff !important; }
 
 .prq-pricing-toolbar {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 12px 14px;
   background: #f8fafc;
   border: 1.5px solid var(--border-color);
   border-radius: 10px;
@@ -1438,7 +1450,15 @@ tbody tr.row-selected { background: #eff6ff !important; }
   align-items: end;
 }
 
-.prq-pricing-toolbar .form-group { margin-bottom: 0; }
+.prq-pricing-toolbar .form-group {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+.prq-pricing-toolbar .mode-switch {
+  min-height: 44px;
+  align-items: stretch;
+}
 
 .prq-summary-strip {
   background: #f8fafc;
@@ -2451,6 +2471,7 @@ tbody tr.row-selected { background: #eff6ff !important; }
   .con-send-grid { grid-template-columns: 1fr; }
   .charts-grid { grid-template-columns: 1fr; }
   .topbar-account-group { border-right: none; padding-right: 0; }
+  .prq-pricing-toolbar #salesPrqRatioWrap { grid-column: 1 / -1 !important; }
 }
 
 @media (max-width: 640px) {
@@ -2459,7 +2480,8 @@ tbody tr.row-selected { background: #eff6ff !important; }
   .card { padding: 16px; }
   .stk-preview-grid,
   .unpriced-stat-grid,
-  .excel-perms-grid { grid-template-columns: 1fr; }
+  .excel-perms-grid,
+  .prq-pricing-toolbar { grid-template-columns: 1fr; }
   .con-mat-row { grid-template-columns: 1fr 72px 72px 30px; }
   .inv-con-cell { min-width: 195px; }
   .notif-item { flex-direction: column; align-items: flex-start; }
