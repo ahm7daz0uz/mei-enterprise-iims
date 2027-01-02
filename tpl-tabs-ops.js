@@ -6,15 +6,15 @@
     <section id="tab-inventory" class="tab-panel" style="display:none;">
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title">📦 جرد ومتابعة أرصدة المخزون المتاح</h2>
+          <h2 class="card-title" id="invCardTitle">📦 جرد ومتابعة أرصدة المخزون المتاح</h2>
           <div class="header-actions">
             <span style="font-size:13px; color:var(--text-muted); font-weight:700;">
               المعروض: <strong id="invFilteredCount" style="color:var(--primary-blue);">0</strong> صنف
             </span>
             <button type="button" class="btn btn-con btn-sm" id="btnOpenBulkUnpricedConTop" style="display:none;" onclick="openBulkUnpricedConModal()">⚡ إرسال غير المسعّر للاستهلاك</button>
             <button type="button" class="btn btn-primary btn-sm" id="btnOpenStockAdjTop" style="display:none;" onclick="openStockAdjModal('')">⚖️ تسوية جردية</button>
-            <button type="button" class="btn btn-warning btn-sm" onclick="exportLowStockExcel()">⚠️ تصدير النواقص Excel</button>
-            <button type="button" class="btn btn-excel btn-sm" onclick="exportInventoryExcel()">📊 تصدير الجرد Excel</button>
+            <button type="button" class="btn btn-warning btn-sm" id="btnExportLowStockExcel" data-excel-export="bulk" onclick="exportLowStockExcel()">⚠️ تصدير النواقص Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" id="btnExportInventoryExcel" data-excel-export="bulk" onclick="exportInventoryExcel()">📊 تصدير الجرد Excel</button>
           </div>
         </div>
 
@@ -22,7 +22,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="invSearch" placeholder="ابحث بكود المنتج، كود المنتج القديم، أو الوصف (يدعم قارئ الباركود)..." oninput="onInvSearchInput()" onkeydown="handleInvSearchKey(event)">
+          <input type="text" class="top-search-input" id="invSearch" placeholder="ابحث بكود المنتج، كود المنتج القديم، أو الوصف (يدعم قارئ الباركود — اختصار Ctrl+K)..." oninput="onInvSearchInput()" onkeydown="handleInvSearchKey(event)">
         </div>
 
         <div class="toolbar">
@@ -37,7 +37,7 @@
             <button type="button" class="pill-btn" data-filter="noCon" style="display:none;" onclick="setInvFilter('noCon')">⏳ بدون استهلاك</button>
           </div>
           <div id="invDivFilterWrap" style="display:none; min-width:205px;">
-            <select id="invDivisionFilter" onchange="onInvSearchInput()">
+            <select id="invDivisionFilter" onchange="onInvSearchInput(true)">
               <option value="">جميع الأقسام (Nefertity + MEi)</option>
               <option value="Nefertity">قسم المفروشات (Nefertity)</option>
               <option value="MEi">قسم الملابس (MEi)</option>
@@ -49,13 +49,16 @@
           <table>
             <thead>
               <tr>
-                <th>كود المنتج</th>
-                <th>كود المنتج القديم</th>
+                <th id="thInvSelectCol" style="width:38px; text-align:center;">
+                  <input type="checkbox" id="chkInvSelectAll" onchange="toggleInvSelectAll(this.checked)" title="تحديد / إلغاء تحديد كل أصناف الصفحة">
+                </th>
+                <th class="sortable-th" data-sort="code" onclick="toggleInvSort('code')">كود المنتج <span class="sort-ind"></span></th>
+                <th class="sortable-th" data-sort="oldCode" onclick="toggleInvSort('oldCode')">كود المنتج القديم <span class="sort-ind"></span></th>
                 <th style="text-align:center;">القسم</th>
-                <th>الوصف</th>
-                <th id="thInvCostCol" style="text-align:center; display:none;">التكلفة (EGP)</th>
-                <th id="thInvFinInitPriceCol" style="text-align:center; display:none;">سعر البيع المبدئي (EGP)</th>
-                <th style="text-align:center;">الكمية المتاحة</th>
+                <th class="sortable-th" data-sort="desc" onclick="toggleInvSort('desc')">الوصف <span class="sort-ind"></span></th>
+                <th id="thInvCostCol" class="sortable-th" data-sort="costEgp" onclick="toggleInvSort('costEgp')" style="text-align:center; display:none;">التكلفة (EGP) <span class="sort-ind"></span></th>
+                <th id="thInvFinInitPriceCol" class="sortable-th" data-sort="initialSalePrice" onclick="toggleInvSort('initialSalePrice')" style="text-align:center; display:none;">سعر البيع المبدئي (EGP) <span class="sort-ind"></span></th>
+                <th class="sortable-th" data-sort="qty" onclick="toggleInvSort('qty')" style="text-align:center;">الكمية المتاحة <span class="sort-ind"></span></th>
                 <th id="thInvConsumptionCol" style="display:none;">الاستهلاكات</th>
                 <th style="text-align:center;">إجراءات</th>
               </tr>
@@ -65,12 +68,32 @@
         </div>
 
         <div class="pagination">
-          <div id="invPageInfo">صفحة 1 من 1</div>
+          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+            <span id="invPageInfo">صفحة 1 من 1</span>
+            <label style="display:inline-flex; align-items:center; gap:6px; margin:0; font-size:12.5px; color:var(--text-muted); font-weight:700;">
+              <span>عرض:</span>
+              <select id="invPageSizeSelect" class="page-size-select" onchange="changeInvPageSize(this.value)">
+                <option value="25">25</option>
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="200">200</option>
+              </select>
+            </label>
+          </div>
           <div style="display:flex; gap:8px;">
             <button type="button" class="btn btn-outline btn-sm" id="btnPrevPage" onclick="changeInvPage(-1)">السابق</button>
             <button type="button" class="btn btn-outline btn-sm" id="btnNextPage" onclick="changeInvPage(1)">التالي</button>
           </div>
         </div>
+      </div>
+
+      <div id="invBatchBar" class="batch-action-bar" style="display:none;">
+        <div class="batch-bar-info">
+          <span class="batch-count-badge" id="invBatchCount">0</span>
+          <span>صنف محدد للإرسال الجماعي</span>
+        </div>
+        <div class="batch-bar-actions" id="invBatchActions"></div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="clearInvSelection()">✕ إلغاء التحديد</button>
       </div>
     </section>
 
@@ -83,7 +106,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="whOrdersSearch" placeholder="ابحث برقم إذن التسليم، رقم الفاتورة، الجهة، كود المنتج، أو الوصف..." oninput="renderWarehouseOrders()">
+          <input type="text" class="top-search-input" id="whOrdersSearch" placeholder="ابحث برقم إذن التسليم، رقم الفاتورة، الجهة، كود المنتج، أو الوصف..." oninput="debounceUi('whOrders', renderWarehouseOrders)">
         </div>
 
         <div class="filters-grid">
@@ -338,7 +361,7 @@
             </div>
             <button type="button" class="btn btn-outline btn-sm" id="btnLoadOlderLogs" style="display:none;" onclick="loadOlderHistoryData()">📥 تحميل السجل الأقدم</button>
             <button type="button" class="btn btn-primary btn-sm" id="btnOpenStockAdjArch" style="display:none;" onclick="openStockAdjModal('')">⚖️ تسوية جردية</button>
-            <button type="button" class="btn btn-excel btn-sm" onclick="exportLogsExcel()">📊 تصدير السجل Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" data-excel-export="bulk" onclick="exportLogsExcel()">📊 تصدير السجل Excel</button>
           </div>
         </div>
 
@@ -350,7 +373,7 @@
         <div class="filters-grid">
           <div class="form-group">
             <label for="archType">نوع الحركة:</label>
-            <select id="archType" onchange="onArchiveFilterChange()">
+            <select id="archType" onchange="onArchiveFilterChange(true)">
               <option value="">الكل</option>
               <option value="إذن تسليم">إذن تسليم</option>
               <option value="إذن إضافة">إذن إضافة (توريد)</option>
@@ -361,15 +384,15 @@
           </div>
           <div class="form-group">
             <label for="archEntity">الجهة:</label>
-            <select id="archEntity" onchange="onArchiveFilterChange()"><option value="">كل الجهات</option></select>
+            <select id="archEntity" onchange="onArchiveFilterChange(true)"><option value="">كل الجهات</option></select>
           </div>
           <div class="form-group">
             <label for="archStaff">المسؤول:</label>
-            <select id="archStaff" onchange="onArchiveFilterChange()"><option value="">كل المسؤولين</option></select>
+            <select id="archStaff" onchange="onArchiveFilterChange(true)"><option value="">كل المسؤولين</option></select>
           </div>
           <div class="form-group">
             <label for="archStatus">الحالة:</label>
-            <select id="archStatus" onchange="onArchiveFilterChange()">
+            <select id="archStatus" onchange="onArchiveFilterChange(true)">
               <option value="">الكل</option>
               <option value="معتمد">معتمد</option>
               <option value="تم عكسه">تم عكسه</option>
@@ -377,11 +400,11 @@
           </div>
           <div class="form-group">
             <label for="archDateFrom">من تاريخ:</label>
-            <input type="date" id="archDateFrom" onchange="onArchiveFilterChange()">
+            <input type="date" id="archDateFrom" onchange="onArchiveFilterChange(true)">
           </div>
           <div class="form-group">
             <label for="archDateTo">إلى تاريخ:</label>
-            <input type="date" id="archDateTo" onchange="onArchiveFilterChange()">
+            <input type="date" id="archDateTo" onchange="onArchiveFilterChange(true)">
           </div>
           <div class="form-group" style="display:flex; align-items:flex-end;">
             <button type="button" class="btn btn-outline btn-block" onclick="resetArchiveFilters()">🔄 مسح الفلاتر</button>
@@ -559,7 +582,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="conIncSearch" placeholder="ابحث برقم الطلب (CON)، مقدم الطلب، كود المنتج، أو الوصف..." oninput="renderConIncoming()">
+          <input type="text" class="top-search-input" id="conIncSearch" placeholder="ابحث برقم الطلب (CON)، مقدم الطلب، كود المنتج، أو الوصف..." oninput="debounceUi('conInc', renderConIncoming)">
         </div>
 
         <div class="table-wrap">
@@ -655,7 +678,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="conRepSearch" placeholder="ابحث برقم التقرير (CON)، مسؤول الاستهلاكات، كود المنتج، أو الوصف..." oninput="renderConReports()">
+          <input type="text" class="top-search-input" id="conRepSearch" placeholder="ابحث برقم التقرير (CON)، مسؤول الاستهلاكات، كود المنتج، أو الوصف..." oninput="debounceUi('conRep', renderConReports)">
         </div>
 
         <div class="table-wrap">
@@ -719,7 +742,7 @@
           <div class="header-actions">
             <label for="stagnantDaysInput" style="margin:0; font-size:13px;">مدة الركود (أيام):</label>
             <input type="number" id="stagnantDaysInput" min="1" value="30" style="width:80px; padding:6px 10px; text-align:center; font-weight:700;" onchange="renderStagnantReport()">
-            <button type="button" class="btn btn-excel btn-sm" onclick="exportStagnantExcel()">📊 تصدير الراكد Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" data-excel-export="bulk" onclick="exportStagnantExcel()">📊 تصدير الراكد Excel</button>
           </div>
         </div>
         <div style="margin-bottom:12px; font-size:13.5px; color:var(--text-muted); font-weight:700;">

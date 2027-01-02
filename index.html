@@ -4,15 +4,21 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>منظومة إدارة المخزون وإصدار الفواتير — مجموعة المحمدين للتجارة والاستيراد والتصدير (MEi Group)</title>
+  <link rel="preconnect" href="https://script.google.com">
+  <link rel="preconnect" href="https://script.googleusercontent.com">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=7.3.1">
-  <link rel="stylesheet" href="print.css?v=7.3.1">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <link rel="stylesheet" href="style.css?v=7.3.2">
+  <link rel="stylesheet" href="print.css?v=7.3.2">
 </head>
 <body>
+
+<div id="offlineBanner" class="offline-banner" style="display:none;">
+  <span id="offlineBannerText">⚠️ انقطع الاتصال بالإنترنت — تم إيقاف المزامنة والإرسال مؤقتاً، وسيتم الاستئناف تلقائياً فور عودة الشبكة.</span>
+</div>
 
 <div class="loader-overlay" id="globalLoader">
   <div class="loader-card">
@@ -47,7 +53,10 @@
 
     <form id="loginForm" onsubmit="handleLogin(event)">
       <div class="form-group">
-        <label for="loginUser">اسم المستخدم والمسمى الوظيفي:</label>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <label for="loginUser" style="margin-bottom:0;">اسم المستخدم والمسمى الوظيفي:</label>
+          <button type="button" class="btn btn-outline btn-xs" id="btnRefreshLoginUsers" onclick="loadPublicUsers(true)" title="تحديث قائمة المستخدمين من الخادم">🔄 تحديث القائمة</button>
+        </div>
         <select id="loginUser" required>
           <option value="" disabled selected>جاري تحميل قائمة المستخدمين المعتمدين...</option>
         </select>
@@ -84,6 +93,7 @@
       <div class="topbar-system-group">
         <button type="button" class="btn btn-top" onclick="syncAllData(false, true)">🔄 مزامنة فورية</button>
         <button type="button" class="btn btn-top btn-health-top" id="btnOpenSystemHealth" style="display:none;" onclick="openSystemHealthModal()">🟢 المتصلون والكوتة</button>
+        <button type="button" class="btn btn-top btn-audit-top" id="btnOpenCentralAudit" style="display:none;" onclick="openCentralAuditModal()">🛡️ سجل التدقيق</button>
         <button type="button" class="btn btn-top btn-settings-top" id="btnOpenAdminSettings" style="display:none;" onclick="openAdminSettingsModal()">⚙️ لوحة التحكم والصلاحيات</button>
       </div>
       <div class="topbar-account-group">
@@ -189,18 +199,18 @@
 <div id="floatingActionMenu" class="floating-action-menu"></div>
 <div id="printStage"></div>
 
-<script src="tpl-tabs-ops.js?v=7.3.1"></script>
-<script src="tpl-tabs-biz.js?v=7.3.1"></script>
-<script src="tpl-modals-ops.js?v=7.3.1"></script>
-<script src="tpl-modals-docs.js?v=7.3.1"></script>
-<script src="core.js?v=7.3.1"></script>
-<script src="consumption-matcher.js?v=7.3.1"></script>
-<script src="export-engine.js?v=7.3.1"></script>
-<script src="warehouse.js?v=7.3.1"></script>
-<script src="invoicing.js?v=7.3.1"></script>
-<script src="finance.js?v=7.3.1"></script>
-<script src="quotes.js?v=7.3.1"></script>
-<script src="consumption.js?v=7.3.1"></script>
+<script src="tpl-tabs-ops.js?v=7.3.2"></script>
+<script src="tpl-tabs-biz.js?v=7.3.2"></script>
+<script src="tpl-modals-ops.js?v=7.3.2"></script>
+<script src="tpl-modals-docs.js?v=7.3.2"></script>
+<script src="core.js?v=7.3.2"></script>
+<script src="consumption-matcher.js?v=7.3.2"></script>
+<script src="export-engine.js?v=7.3.2"></script>
+<script src="warehouse.js?v=7.3.2"></script>
+<script src="invoicing.js?v=7.3.2"></script>
+<script src="finance.js?v=7.3.2"></script>
+<script src="quotes.js?v=7.3.2"></script>
+<script src="consumption.js?v=7.3.2"></script>
 
 </body>
 </html>

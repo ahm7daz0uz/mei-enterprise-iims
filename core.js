@@ -10,11 +10,51 @@ const CON_DRAFT_STORAGE_KEY      = "MEI_IMS_CON_DRAFT_V72";
 const CON_SEND_DRAFT_STORAGE_KEY = "MEI_IMS_CON_SEND_DRAFT_V73";
 const NOTIF_STATE_PREFIX         = "MEI_IMS_NOTIF_STATE_V5_";
 const NOTIF_SOUND_KEY            = "MEI_IMS_NOTIF_SOUND_V5";
-const PUBLIC_USERS_CACHE_KEY     = "MEI_IMS_PUBLIC_USERS_V73";
+const PUBLIC_USERS_CACHE_KEY     = "MEI_IMS_PUBLIC_USERS_V732";
+const PUBLIC_USERS_CACHE_TTL_MS  = 6 * 60 * 60 * 1000;
+const LAST_USD_RATE_KEY          = "MEI_IMS_LAST_USD_RATE_V732";
 const PDF_FS_DB_NAME             = "MEI_IMS_FS_V7";
 const PDF_FS_STORE               = "handles";
 const PDF_FS_DIR_KEY             = "lastPdfDir";
+const CAT_CACHE_DB_NAME          = "MEI_IMS_CAT_CACHE_V732";
+const CAT_CACHE_STORE            = "catalogs";
 const BASE_DOC_TITLE             = "منظومة إدارة المخزون وإصدار الفواتير — MEi Group";
+
+const VENDOR_LIBS = {
+  exceljs: {
+    url:   "https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js",
+    check: () => typeof ExcelJS !== "undefined"
+  },
+  jspdf: {
+    url:   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
+    check: () => typeof window.jspdf !== "undefined"
+  },
+  chartjs: {
+    url:   "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js",
+    check: () => typeof Chart !== "undefined",
+    onLoad: () => {
+      if (typeof Chart !== "undefined") {
+        Chart.defaults.font.family = "'Cairo', sans-serif";
+        Chart.defaults.color       = "#334155";
+      }
+    }
+  },
+  qrcode: {
+    url:   "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js",
+    check: () => typeof QRCode !== "undefined"
+  }
+};
+
+const EXCEL_PERM_FIELDS = [
+  { key: "allowExcelWarehouseDocs",   id: "chkExcelWarehouseDocs" },
+  { key: "allowExcelWarehouseBulk",   id: "chkExcelWarehouseBulk" },
+  { key: "allowExcelSalesDocs",       id: "chkExcelSalesDocs" },
+  { key: "allowExcelSalesBulk",       id: "chkExcelSalesBulk" },
+  { key: "allowExcelFinanceDocs",     id: "chkExcelFinanceDocs" },
+  { key: "allowExcelFinanceBulk",     id: "chkExcelFinanceBulk" },
+  { key: "allowExcelConsumptionDocs", id: "chkExcelConsumptionDocs" },
+  { key: "allowExcelConsumptionBulk", id: "chkExcelConsumptionBulk" }
+];
 
 const TAB_LABELS_AR_MAP = {
   "inventory":          "جرد المخزون",
@@ -38,6 +78,27 @@ const TAB_LABELS_AR_MAP = {
   "analytics":          "التحليلات والركود"
 };
 
+const TAB_SEARCH_INPUT_MAP = {
+  "inventory":          "invSearch",
+  "wh-orders":          "whOrdersSearch",
+  "out":                "outItemSearch",
+  "in":                 "inItemSearch",
+  "archive":            "archSearch",
+  "fin-incoming":       "finIncSearch",
+  "finance":            "finSearch",
+  "fin-billing-req":    "breqItemSearch",
+  "price-reqs":         "prqItemSearch",
+  "sales-prq-incoming": "salesPrqIncSearch",
+  "sales-prq":          "salesPrqSearch",
+  "invoicing":          "invItemSearch",
+  "sales-reqs":         "salesReqsSearch",
+  "invoices":           "invListSearch",
+  "consumption":        "conItemSearch",
+  "con-incoming":       "conIncSearch",
+  "con-send":           "conSendItemSearch",
+  "con-reports":        "conRepSearch"
+};
+
 if (typeof Chart !== "undefined") {
   Chart.defaults.font.family = "'Cairo', sans-serif";
   Chart.defaults.color = "#334155";
@@ -48,18 +109,26 @@ const state = {
   pin: "",
   permissions: {},
   settings: {
-    lowStockThreshold:       5,
-    idleLockMinutes:         30,
-    stagnantDays:            30,
-    defaultRatio:            0.75,
-    defaultUsdRate:          52,
-    showFinanceInitialPrice: true,
-    financePriceRatio:       0.75,
-    showCostToSales:         true,
-    salesPrqMode:            "receive_only",
-    autoSyncIntervalSec:     15,
-    showOldCodeDefault:      true,
-    invoiceCounters:         { LOC: 0, TAX: 0, EXP: 0 }
+    lowStockThreshold:         5,
+    idleLockMinutes:           30,
+    stagnantDays:              30,
+    defaultRatio:              0.75,
+    defaultUsdRate:            52,
+    showFinanceInitialPrice:   true,
+    financePriceRatio:         0.75,
+    showCostToSales:           true,
+    salesPrqMode:              "receive_only",
+    autoSyncIntervalSec:       15,
+    showOldCodeDefault:        true,
+    allowExcelWarehouseDocs:   true,
+    allowExcelWarehouseBulk:   true,
+    allowExcelSalesDocs:       true,
+    allowExcelSalesBulk:       true,
+    allowExcelFinanceDocs:     true,
+    allowExcelFinanceBulk:     true,
+    allowExcelConsumptionDocs: true,
+    allowExcelConsumptionBulk: true,
+    invoiceCounters:           { LOC: 0, TAX: 0, EXP: 0 }
   },
   entities: [],
   inventory: [],
@@ -79,6 +148,7 @@ const state = {
   hasMoreAudit: false,
   notifications: [],
   changeToken: "",
+  catalogToken: "",
   syncedAt: "",
   activeTab: "inventory",
   dirtyTabs: new Set(),
@@ -91,12 +161,20 @@ const state = {
   notifInitialized: false,
   isBusy: false,
   isCheckingChanges: false,
+  isSyncInFlight: false,
+  isOnline: typeof navigator !== "undefined" ? navigator.onLine !== false : true,
+  lastActivityAt: Date.now(),
+  lastCheckAt: 0,
   lastAutoSyncAt: 0,
   activeSyncIntervalMs: 15000,
+  hasUnsavedConEntry: false,
 
   invFilter: "inStock",
   invPage: 1,
   invPageSize: 50,
+  invSortCol: "",
+  invSortDir: "asc",
+  invSelectedCodes: new Set(),
   archViewMode: "permits",
   archPage: 1,
   archPageSize: 40,
@@ -201,14 +279,19 @@ const state = {
   }
 };
 
-const charts = { inVsOut: null, topItems: null, entities: null, staff: null };
-const actionMenuRegistry = new Map();
-let idleTimer        = null;
-let toastTimer       = null;
-let loaderStepTimer  = null;
-let loaderCloseTimer = null;
-let autoSyncTimer    = null;
-let audioCtx         = null;
+const charts              = { inVsOut: null, topItems: null, entities: null, staff: null };
+const actionMenuRegistry  = new Map();
+const _vendorLibPromises  = new Map();
+const _debounceTimers     = new Map();
+let idleTimer             = null;
+let toastTimer            = null;
+let loaderStepTimer       = null;
+let loaderCloseTimer      = null;
+let autoSyncTimer         = null;
+let audioCtx              = null;
+let _lastEntitiesSig      = "";
+let _lastMaterialsSig     = "";
+let _currentPollDelayMs   = 15000;
 
 const LOADER_PRESETS = {
   login: {
@@ -287,7 +370,7 @@ const LOADER_PRESETS = {
   financeSettings: {
     intervalMs: 900,
     steps: [
-      { title: "جاري حفظ إعدادات الحوكمة والمزامنة...",           sub: "تحديث الصلاحيات ومدة المزامنة وخيارات المطبوعات",   pct: 40 },
+      { title: "جاري حفظ إعدادات الحوكمة وصلاحيات Excel...",      sub: "تحديث الصلاحيات ومدة المزامنة وخيارات المطبوعات",   pct: 40 },
       { title: "جاري تطبيق الإعدادات وتحديث الجلسة...",           sub: "تفعيل التعديلات فوراً على جميع الأقسام",            pct: 88 }
     ]
   },
@@ -355,6 +438,194 @@ const LOADER_PRESETS = {
     ]
   }
 };
+
+function loadVendorLib(key) {
+  const def = VENDOR_LIBS[key];
+  if (!def) return Promise.reject(new Error("مكتبة غير معروفة."));
+  if (def.check()) {
+    if (typeof def.onLoad === "function") def.onLoad();
+    return Promise.resolve(true);
+  }
+  if (_vendorLibPromises.has(key)) return _vendorLibPromises.get(key);
+
+  const p = new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[data-vendor-lib="${key}"]`);
+    if (existing) {
+      existing.addEventListener("load", () => {
+        if (typeof def.onLoad === "function") def.onLoad();
+        resolve(true);
+      });
+      existing.addEventListener("error", () => {
+        _vendorLibPromises.delete(key);
+        reject(new Error(`تعذر تحميل مكتبة ${key}.`));
+      });
+      return;
+    }
+    const sc = document.createElement("script");
+    sc.src               = def.url;
+    sc.async             = true;
+    sc.dataset.vendorLib = key;
+    sc.onload = () => {
+      if (typeof def.onLoad === "function") def.onLoad();
+      resolve(true);
+    };
+    sc.onerror = () => {
+      _vendorLibPromises.delete(key);
+      sc.remove();
+      reject(new Error(`تعذر تحميل مكتبة ${key}؛ يرجى التحقق من الاتصال بالإنترنت.`));
+    };
+    document.head.appendChild(sc);
+  });
+
+  _vendorLibPromises.set(key, p);
+  return p;
+}
+
+function openCatalogCacheDB() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) { reject(new Error("No IDB")); return; }
+    const req = indexedDB.open(CAT_CACHE_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(CAT_CACHE_STORE)) {
+        db.createObjectStore(CAT_CACHE_STORE, { keyPath: "userName" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror   = () => reject(req.error);
+  });
+}
+
+async function readUserCatalogCache(userName) {
+  if (!userName) return null;
+  try {
+    const db = await openCatalogCacheDB();
+    return await new Promise((resolve) => {
+      const tx  = db.transaction(CAT_CACHE_STORE, "readonly");
+      const req = tx.objectStore(CAT_CACHE_STORE).get(userName);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror   = () => resolve(null);
+    });
+  } catch (e) {
+    return null;
+  }
+}
+
+async function saveUserCatalogCache(userName, payload) {
+  if (!userName || !payload || !payload.catalogToken) return;
+  try {
+    const db = await openCatalogCacheDB();
+    await new Promise((resolve) => {
+      const tx = db.transaction(CAT_CACHE_STORE, "readwrite");
+      tx.objectStore(CAT_CACHE_STORE).put({
+        userName:           userName,
+        catalogToken:       String(payload.catalogToken),
+        inventory:          Array.isArray(payload.inventory) ? payload.inventory : [],
+        priceCatalog:       Array.isArray(payload.priceCatalog) ? payload.priceCatalog : [],
+        pricingMaterials:   payload.pricingMaterials || { fabrics: [], fibers: [] },
+        consumptionsByCode: payload.consumptionsByCode || {},
+        savedAt:            Date.now()
+      });
+      tx.oncomplete = () => resolve(true);
+      tx.onerror    = () => resolve(false);
+    });
+  } catch (e) {}
+}
+
+function debounceUi(key, fn, delayMs) {
+  const ms = (typeof delayMs === "number" && delayMs >= 0) ? delayMs : 180;
+  if (_debounceTimers.has(key)) clearTimeout(_debounceTimers.get(key));
+  const t = setTimeout(() => {
+    _debounceTimers.delete(key);
+    if (typeof fn === "function") fn();
+  }, ms);
+  _debounceTimers.set(key, t);
+}
+
+function canExportExcelDocs() {
+  const p = state.permissions || {};
+  if (p.department === "DEV") return true;
+  if (p.canExportExcelDocs !== undefined) return Boolean(p.canExportExcelDocs);
+  return true;
+}
+
+function canExportExcelBulk() {
+  const p = state.permissions || {};
+  if (p.department === "DEV") return true;
+  if (p.canExportExcelBulk !== undefined) return Boolean(p.canExportExcelBulk);
+  return true;
+}
+
+function applyExcelPermissionsToBody() {
+  if (!document.body) return;
+  document.body.classList.toggle("no-excel-doc",  !canExportExcelDocs());
+  document.body.classList.toggle("no-excel-bulk", !canExportExcelBulk());
+}
+
+function getSavedLastUsdRate() {
+  try {
+    const raw = localStorage.getItem(LAST_USD_RATE_KEY);
+    const num = Number(raw);
+    if (!isNaN(num) && num >= 1 && num <= 5000) return num;
+  } catch (e) {}
+  return Number(state.settings.defaultUsdRate) || 52;
+}
+
+function saveLastUsdRate(rate) {
+  const num = Number(rate);
+  if (isNaN(num) || num < 1 || num > 5000) return;
+  try { localStorage.setItem(LAST_USD_RATE_KEY, String(num)); } catch (e) {}
+}
+
+async function copyTextToClipboard(text, customLabel) {
+  const clean = (text || "").toString().trim();
+  if (!clean) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(clean);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = clean;
+      ta.style.position = "fixed";
+      ta.style.opacity  = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    showToast(customLabel ? `تم نسخ ${customLabel}: ${truncateText(clean, 45)}` : `تم النسخ: ${truncateText(clean, 50)}`);
+  } catch (e) {
+    showToast("تعذر النسخ التلقائي؛ يمكنك التحديد والنسخ يدوياً.", true);
+  }
+}
+
+function updateOnlineStatusUI(online, showNotice) {
+  state.isOnline = Boolean(online);
+  const banner   = document.getElementById("offlineBanner");
+  const pill     = document.getElementById("autoSyncPill");
+
+  if (banner) banner.style.display = state.isOnline ? "none" : "flex";
+  if (pill) {
+    if (!state.isOnline) {
+      pill.innerHTML = `<span class="sync-dot offline-dot"></span>غير متصل بالإنترنت`;
+      pill.classList.add("is-offline");
+    } else {
+      pill.innerHTML = `<span class="sync-dot"></span>مزامنة تلقائية مفعّلة`;
+      pill.classList.remove("is-offline");
+    }
+  }
+
+  if (!state.isOnline) {
+    stopAutoSync();
+    if (showNotice) showToast("انقطع الاتصال بالإنترنت — تم إيقاف المزامنة مؤقتاً.", true);
+  } else if (state.user) {
+    startAutoSync();
+    if (showNotice) {
+      showToast("عادت شبكة الإنترنت — جاري التحقق من التحديثات...");
+      setTimeout(() => { if (state.user && state.isOnline && !state.isBusy) runLightweightCheck(); }, 600);
+    }
+  }
+}
 
 function startSteppedLoader(presetOrSteps) {
   state.isBusy = true;
@@ -437,6 +708,9 @@ function setLoader(show, textOrPreset) {
 }
 
 async function apiGet(action, params) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return { ok: false, offline: true, error: "لا يوجد اتصال بالإنترنت حالياً." };
+  }
   const url = new URL(API_URL);
   url.searchParams.set("action", action);
   url.searchParams.set("t", String(Date.now()));
@@ -452,6 +726,9 @@ async function apiGet(action, params) {
 }
 
 async function apiPost(payload) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return { ok: false, offline: true, error: "لا يوجد اتصال بالإنترنت حالياً؛ يرجى التحقق من الشبكة والمحاولة مجدداً." };
+  }
   const bodyObj = Object.assign({}, payload, { activeTab: state.activeTab || "inventory" });
   const res = await fetch(API_URL, {
     method: "POST",
@@ -624,8 +901,52 @@ function processIncomingNotifications(isInitialLoad) {
   }
 }
 
+function focusActiveTabSearch() {
+  if (!state.user) return;
+  const openModal = Array.from(document.querySelectorAll(".modal-overlay")).find(m => m.style.display === "flex");
+  if (openModal) {
+    const modalSearch = openModal.querySelector('input[type="text"], input[type="search"]');
+    if (modalSearch && !modalSearch.disabled) {
+      modalSearch.focus();
+      modalSearch.select();
+    }
+    return;
+  }
+  const inputId = TAB_SEARCH_INPUT_MAP[state.activeTab || "inventory"];
+  const el      = inputId ? document.getElementById(inputId) : null;
+  if (el) {
+    el.focus();
+    el.select();
+  }
+}
+
+function handleEscapeKey() {
+  closeFloatingActionMenu();
+  const openModals = Array.from(document.querySelectorAll(".modal-overlay")).filter(m => m.style.display === "flex");
+  if (openModals.length === 0) return;
+
+  const topModal = openModals[openModals.length - 1];
+  if (topModal.id === "conEntryModal" && typeof closeConEntryModal === "function") {
+    closeConEntryModal();
+    return;
+  }
+  if (topModal.dataset.dirtyGuard === "1") {
+    const ok = confirm("هل تريد إغلاق هذه النافذة؟ تأكد من حفظ أي بيانات قمت بإدخالها أولاً.");
+    if (!ok) return;
+  }
+  topModal.style.display = "none";
+}
+
+function hasAnyUnsavedSessionWork() {
+  if (state.hasUnsavedConEntry) return true;
+  const prqModal = document.getElementById("salesPrqPricingModal");
+  if (prqModal && prqModal.style.display === "flex") return true;
+  return false;
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   loadNotifSoundPref();
+  updateOnlineStatusUI(typeof navigator !== "undefined" ? navigator.onLine !== false : true, false);
   if (typeof loadSavedPdfDirHandle === "function")       loadSavedPdfDirHandle();
   if (typeof loadCartsFromStorage === "function")        loadCartsFromStorage();
   if (typeof loadInvoiceDraftFromStorage === "function") loadInvoiceDraftFromStorage();
@@ -633,7 +954,17 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (typeof loadBreqDraftFromStorage === "function")    loadBreqDraftFromStorage();
   if (typeof loadConDraftFromStorage === "function")     loadConDraftFromStorage();
   if (typeof loadConSendDraftFromStorage === "function") loadConSendDraftFromStorage();
-  await loadPublicUsers();
+  await loadPublicUsers(false);
+
+  window.addEventListener("online",  () => updateOnlineStatusUI(true, true));
+  window.addEventListener("offline", () => updateOnlineStatusUI(false, true));
+
+  window.addEventListener("beforeunload", (e) => {
+    if (state.user && hasAnyUnsavedSessionWork()) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
 
   document.addEventListener("click", (e) => {
     unlockAudioContext();
@@ -652,16 +983,26 @@ document.addEventListener("DOMContentLoaded", async () => {
   window.addEventListener("resize", () => closeFloatingActionMenu());
 
   document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+      e.preventDefault();
+      focusActiveTabSearch();
+      return;
+    }
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tag = (document.activeElement && document.activeElement.tagName || "").toUpperCase();
+      if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+        e.preventDefault();
+        focusActiveTabSearch();
+        return;
+      }
+    }
     if (e.key === "Escape") {
-      closeFloatingActionMenu();
-      document.querySelectorAll(".modal-overlay").forEach(m => {
-        if (m.style.display === "flex") m.style.display = "none";
-      });
+      handleEscapeKey();
     }
   });
 
   ["mousemove", "keydown", "click", "touchstart"].forEach(evt => {
-    document.addEventListener(evt, resetIdleTimer, { passive: true });
+    document.addEventListener(evt, onUserActivity, { passive: true });
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -669,11 +1010,24 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (document.hidden) {
       stopAutoSync();
     } else {
+      state.lastActivityAt = Date.now();
       startAutoSync();
-      if (!state.isBusy) runLightweightCheck();
+      const sinceLast = Date.now() - (state.lastCheckAt || 0);
+      if (!state.isBusy && state.isOnline && sinceLast >= 10000) {
+        runLightweightCheck();
+      }
     }
   });
 });
+
+function onUserActivity() {
+  const prevIdleMs     = Date.now() - (state.lastActivityAt || 0);
+  state.lastActivityAt = Date.now();
+  resetIdleTimer();
+  if (state.user && !document.hidden && state.isOnline && prevIdleMs > 120000 && _currentPollDelayMs > getAutoSyncIntervalMs()) {
+    scheduleNextAutoSync();
+  }
+}
 
 function populateLoginSelectUsers(usersList) {
   const sel = document.getElementById("loginUser");
@@ -693,9 +1047,12 @@ function populateLoginSelectUsers(usersList) {
   }
 }
 
-async function loadPublicUsers() {
-  const sel    = document.getElementById("loginUser");
-  let hadCache = false;
+async function loadPublicUsers(forceRefresh) {
+  const sel        = document.getElementById("loginUser");
+  const refreshBtn = document.getElementById("btnRefreshLoginUsers");
+  let hadCache     = false;
+  let isFreshCache = false;
+
   try {
     const cachedRaw = localStorage.getItem(PUBLIC_USERS_CACHE_KEY);
     if (cachedRaw) {
@@ -703,10 +1060,18 @@ async function loadPublicUsers() {
       if (cached && Array.isArray(cached.users) && cached.users.length > 0) {
         if (cached.settings) state.settings = Object.assign(state.settings, cached.settings);
         populateLoginSelectUsers(cached.users);
-        hadCache = true;
+        hadCache     = true;
+        isFreshCache = Boolean(cached.ts && (Date.now() - Number(cached.ts) < PUBLIC_USERS_CACHE_TTL_MS));
       }
     }
   } catch (e) {}
+
+  if (!forceRefresh && hadCache && isFreshCache) return;
+
+  if (refreshBtn) {
+    refreshBtn.disabled    = true;
+    refreshBtn.textContent = "⏳ جاري التحديث...";
+  }
 
   try {
     const data = await apiGet("publicInit");
@@ -716,14 +1081,23 @@ async function loadPublicUsers() {
     populateLoginSelectUsers(data.users || []);
     try {
       localStorage.setItem(PUBLIC_USERS_CACHE_KEY, JSON.stringify({
+        ts:       Date.now(),
         users:    data.users || [],
         settings: data.settings || {}
       }));
     } catch (e) {}
+    if (forceRefresh) showToast("تم تحديث قائمة المستخدمين بنجاح.");
   } catch (err) {
     if (!hadCache) {
       showAlert("loginAlert", "تعذر الاتصال بخادم المنظومة، يرجى التحقق من الاتصال بالإنترنت وإعادة المحاولة.");
       if (sel) sel.innerHTML = `<option value="" disabled selected>تعذر التحميل — أعد تحديث الصفحة</option>`;
+    } else if (forceRefresh) {
+      showToast("تعذر تحديث القائمة حالياً؛ تم الاحتفاظ بالقائمة المخزنة.", true);
+    }
+  } finally {
+    if (refreshBtn) {
+      refreshBtn.disabled    = false;
+      refreshBtn.textContent = "🔄 تحديث القائمة";
     }
   }
 }
@@ -740,10 +1114,24 @@ async function handleLogin(e) {
     showAlert("loginAlert", "يرجى اختيار اسم المستخدم وإدخال رمز الدخول الشخصي (PIN).");
     return;
   }
+  if (!state.isOnline) {
+    showAlert("loginAlert", "لا يوجد اتصال بالإنترنت حالياً؛ يرجى التحقق من الشبكة والمحاولة مجدداً.");
+    return;
+  }
 
   startSteppedLoader("login");
   try {
-    const res = await apiPost({ action: "login", userName, pin });
+    const cachedCat = await readUserCatalogCache(userName);
+    const clientCatTok = (cachedCat && cachedCat.catalogToken && Array.isArray(cachedCat.inventory) && cachedCat.inventory.length > 0)
+      ? String(cachedCat.catalogToken)
+      : "";
+
+    const res = await apiPost({
+      action:             "login",
+      userName:           userName,
+      pin:                pin,
+      clientCatalogToken: clientCatTok
+    });
     if (!res.ok) {
       showAlert("loginAlert", res.error || "بيانات الدخول غير صحيحة، يرجى التحقق والمحاولة مجدداً.");
       return;
@@ -752,8 +1140,13 @@ async function handleLogin(e) {
     state.user        = res.user;
     state.pin         = pin;
     state.permissions = res.permissions || {};
+    state.invSelectedCodes.clear();
     loadUserNotifState(state.user.name);
-    applySyncedPayload(res, true);
+    applySyncedPayload(res, true, cachedCat);
+
+    const lastUsd = getSavedLastUsdRate();
+    if (!state.invoiceCart.usdRate || state.invoiceCart.usdRate === 52) state.invoiceCart.usdRate = lastUsd;
+    if (!state.prqCart.usdRate     || state.prqCart.usdRate === 52)     state.prqCart.usdRate     = lastUsd;
 
     document.getElementById("loginPin").value          = "";
     document.getElementById("loginView").style.display = "none";
@@ -771,6 +1164,7 @@ async function handleLogin(e) {
     if (typeof restoreConSendDraftUI === "function") restoreConSendDraftUI();
 
     renderAllViews();
+    state.lastActivityAt = Date.now();
     resetIdleTimer();
     startAutoSync();
     if ("Notification" in window && Notification.permission === "default") {
@@ -788,11 +1182,15 @@ function handleLogout(isIdle) {
   clearTimeout(idleTimer);
   stopAutoSync();
   closeFloatingActionMenu();
-  state.user        = null;
-  state.pin         = "";
-  state.permissions = {};
-  state.changeToken = "";
-  document.title    = BASE_DOC_TITLE;
+  state.user               = null;
+  state.pin                = "";
+  state.permissions        = {};
+  state.changeToken        = "";
+  state.catalogToken       = "";
+  state.hasUnsavedConEntry = false;
+  state.invSelectedCodes.clear();
+  document.title           = BASE_DOC_TITLE;
+  document.body.classList.remove("no-excel-doc", "no-excel-bulk");
   document.querySelectorAll(".modal-overlay").forEach(m => { m.style.display = "none"; });
   document.getElementById("appView").style.display   = "none";
   document.getElementById("loginView").style.display = "flex";
@@ -820,34 +1218,50 @@ function getAutoSyncIntervalMs() {
   return cleanSec * 1000;
 }
 
-function startAutoSync() {
+function getAdaptivePollDelayMs() {
+  const baseMs = getAutoSyncIntervalMs();
+  const idleMs = Date.now() - (state.lastActivityAt || 0);
+  if (idleMs > 300000) return Math.max(60000, baseMs);
+  if (idleMs > 120000) return Math.min(60000, baseMs * 2);
+  return baseMs;
+}
+
+function scheduleNextAutoSync() {
   stopAutoSync();
-  if (!state.user || document.hidden) return;
-  state.lastAutoSyncAt       = Date.now();
+  if (!state.user || document.hidden || !state.isOnline) return;
+  _currentPollDelayMs        = getAdaptivePollDelayMs();
   state.activeSyncIntervalMs = getAutoSyncIntervalMs();
-  autoSyncTimer = setInterval(() => {
-    if (!state.user || document.hidden || state.isBusy) return;
-    runLightweightCheck();
-  }, state.activeSyncIntervalMs);
+  autoSyncTimer = setTimeout(async () => {
+    autoSyncTimer = null;
+    if (!state.user || document.hidden || !state.isOnline) return;
+    if (!state.isBusy) await runLightweightCheck();
+    scheduleNextAutoSync();
+  }, _currentPollDelayMs);
+}
+
+function startAutoSync() {
+  state.lastAutoSyncAt = Date.now();
+  scheduleNextAutoSync();
 }
 
 function stopAutoSync() {
   if (autoSyncTimer) {
-    clearInterval(autoSyncTimer);
+    clearTimeout(autoSyncTimer);
     autoSyncTimer = null;
   }
 }
 
 function ensureAutoSyncIntervalUpToDate() {
   const targetMs = getAutoSyncIntervalMs();
-  if (state.user && !document.hidden && targetMs !== state.activeSyncIntervalMs) {
-    startAutoSync();
+  if (state.user && !document.hidden && state.isOnline && targetMs !== state.activeSyncIntervalMs) {
+    scheduleNextAutoSync();
   }
 }
 
 async function runLightweightCheck() {
-  if (!state.user || state.isBusy || state.isCheckingChanges || document.hidden) return;
+  if (!state.user || state.isBusy || state.isCheckingChanges || state.isSyncInFlight || document.hidden || !state.isOnline) return;
   state.isCheckingChanges = true;
+  state.lastCheckAt       = Date.now();
   try {
     const res = await apiGet("checkChanges", {
       userName:  state.user.name,
@@ -864,28 +1278,38 @@ async function runLightweightCheck() {
 }
 
 async function runSilentAutoSync() {
-  if (!state.user || state.isBusy) return;
+  if (!state.user || state.isBusy || state.isSyncInFlight || !state.isOnline) return;
+  state.isSyncInFlight = true;
   state.lastAutoSyncAt = Date.now();
   try {
     const res = await apiPost({
-      action:   "autoSync",
-      userName: state.user.name,
-      pin:      state.pin
+      action:             "autoSync",
+      userName:           state.user.name,
+      pin:                state.pin,
+      clientCatalogToken: (state.inventory && state.inventory.length > 0) ? (state.catalogToken || "") : ""
     });
     if (!res.ok) {
       if (res.authError) handleLogout(false);
       return;
     }
     state.permissions = res.permissions || state.permissions;
-    applySyncedPayload(res, false);
+    applySyncedPayload(res, false, null);
     applyUserPermissionsUI(false);
     ensureAutoSyncIntervalUpToDate();
     renderAllViews();
-  } catch (e) {}
+  } catch (e) {
+  } finally {
+    state.isSyncInFlight = false;
+  }
 }
 
 async function syncAllData(silent, forceRefresh) {
-  if (!state.user) return;
+  if (!state.user || state.isSyncInFlight) return;
+  if (!state.isOnline) {
+    if (!silent) showToast("لا يوجد اتصال بالإنترنت حالياً.", true);
+    return;
+  }
+  state.isSyncInFlight = true;
   if (!silent) startSteppedLoader("sync");
   try {
     const res = await apiPost({
@@ -901,7 +1325,7 @@ async function syncAllData(silent, forceRefresh) {
     }
 
     state.permissions = res.permissions || state.permissions;
-    applySyncedPayload(res, false);
+    applySyncedPayload(res, false, null);
     applyUserPermissionsUI(false);
     ensureAutoSyncIntervalUpToDate();
     renderAllViews();
@@ -909,6 +1333,7 @@ async function syncAllData(silent, forceRefresh) {
   } catch (err) {
     if (!silent) showToast("تعذر الاتصال بالخادم أثناء المزامنة.", true);
   } finally {
+    state.isSyncInFlight = false;
     if (!silent) stopSteppedLoader();
   }
 }
@@ -933,9 +1358,14 @@ async function loadOlderHistoryData() {
     state.hasMoreAudit = Boolean(res.hasMoreAudit);
     updateLoadOlderBtnUI();
     if (typeof populateArchiveFilterDropdowns === "function") populateArchiveFilterDropdowns();
+    const auditModal = document.getElementById("centralAuditModal");
+    if (auditModal && auditModal.style.display === "flex") {
+      populateCentralAuditUsers();
+      renderCentralAuditTable();
+    }
     markAllTabsDirty();
     renderActiveTabOnly();
-    showToast(`تم تحميل السجل الكامل بنجاح (${state.logs.length} حركة مخزنية).`);
+    showToast(`تم تحميل السجل الكامل بنجاح (${state.logs.length} حركة مخزنية / ${state.auditLogs.length} عملية تدقيق).`);
   } catch (err) {
     showToast("تعذر الاتصال بالخادم أثناء تحميل السجل الأقدم.", true);
   } finally {
@@ -944,15 +1374,33 @@ async function loadOlderHistoryData() {
 }
 
 function updateLoadOlderBtnUI() {
-  const btn = document.getElementById("btnLoadOlderLogs");
-  if (btn) btn.style.display = (state.hasMoreLogs || state.hasMoreAudit) ? "inline-flex" : "none";
+  const show = Boolean(state.hasMoreLogs || state.hasMoreAudit);
+  const btn1 = document.getElementById("btnLoadOlderLogs");
+  const btn2 = document.getElementById("btnLoadOlderAuditModal");
+  if (btn1) btn1.style.display = show ? "inline-flex" : "none";
+  if (btn2) btn2.style.display = state.hasMoreAudit ? "inline-flex" : "none";
 }
 
-function applySyncedPayload(res, isInitialLoad) {
-  state.settings            = Object.assign(state.settings, res.settings || {});
-  state.entities            = res.entities || [];
-  state.inventory           = res.inventory || [];
-  state.priceCatalog        = res.priceCatalog || [];
+function applySyncedPayload(res, isInitialLoad, cachedCatFallback) {
+  state.settings = Object.assign(state.settings, res.settings || {});
+  state.entities = res.entities || [];
+
+  const catalogUnchanged = Boolean(res.catalogUnchanged);
+  if (catalogUnchanged) {
+    if (isInitialLoad && cachedCatFallback) {
+      state.inventory          = cachedCatFallback.inventory || [];
+      state.priceCatalog       = cachedCatFallback.priceCatalog || [];
+      state.pricingMaterials   = cachedCatFallback.pricingMaterials || { fabrics: [], fibers: [] };
+      state.consumptionsByCode = cachedCatFallback.consumptionsByCode || {};
+    }
+  } else {
+    state.inventory    = res.inventory || [];
+    state.priceCatalog = res.priceCatalog || [];
+    if (res.pricingMaterials)   state.pricingMaterials   = res.pricingMaterials;
+    if (res.consumptionsByCode) state.consumptionsByCode = res.consumptionsByCode;
+    else if (!state.consumptionsByCode) state.consumptionsByCode = {};
+  }
+
   state.logs                = res.logs || [];
   state.hasMoreLogs         = Boolean(res.hasMoreLogs);
   state.invoices            = res.invoices || [];
@@ -960,22 +1408,33 @@ function applySyncedPayload(res, isInitialLoad) {
   state.billingRequests     = res.billingRequests || [];
   state.priceRequests       = res.priceRequests || [];
   state.consumptionRequests = res.consumptionRequests || [];
-  if (res.pricingMaterials)   state.pricingMaterials   = res.pricingMaterials;
-  if (res.consumptionsByCode) state.consumptionsByCode = res.consumptionsByCode;
-  else if (!state.consumptionsByCode) state.consumptionsByCode = {};
   state.auditLogs           = res.auditLogs || [];
   state.hasMoreAudit        = Boolean(res.hasMoreAudit);
   state.notifications       = res.notifications || [];
-  if (res.changeToken) state.changeToken = String(res.changeToken);
-  state.syncedAt            = res.syncedAt || "";
-  state.lastAutoSyncAt      = Date.now();
+  if (res.changeToken)  state.changeToken  = String(res.changeToken);
+  if (res.catalogToken) state.catalogToken = String(res.catalogToken);
+  state.syncedAt       = res.syncedAt || "";
+  state.lastAutoSyncAt = Date.now();
 
-  if (typeof invalidateConsumptionMatcherCache === "function") invalidateConsumptionMatcherCache();
+  if (!catalogUnchanged && state.user && state.catalogToken) {
+    saveUserCatalogCache(state.user.name, {
+      catalogToken:       state.catalogToken,
+      inventory:          state.inventory,
+      priceCatalog:       state.priceCatalog,
+      pricingMaterials:   state.pricingMaterials,
+      consumptionsByCode: state.consumptionsByCode
+    });
+  }
+
+  if (!catalogUnchanged || isInitialLoad) {
+    if (typeof invalidateConsumptionMatcherCache === "function") invalidateConsumptionMatcherCache();
+    rebuildLocalIndexes();
+    populatePricingMaterialsDatalists();
+  }
+
   processIncomingNotifications(Boolean(isInitialLoad));
-  rebuildLocalIndexes();
   refreshHeaderAndStaffDisplays();
   populateEntitiesDatalist();
-  populatePricingMaterialsDatalists();
   updateLoadOlderBtnUI();
   if (typeof populateArchiveFilterDropdowns === "function") populateArchiveFilterDropdowns();
   if (typeof updateInvoiceSerialPreview === "function")     updateInvoiceSerialPreview();
@@ -984,7 +1443,9 @@ function applySyncedPayload(res, isInitialLoad) {
 function applyFastSyncPatch(patch) {
   if (!patch) return false;
 
-  if (patch.changeToken) state.changeToken = String(patch.changeToken);
+  let catalogTouched = false;
+  if (patch.changeToken)  state.changeToken  = String(patch.changeToken);
+  if (patch.catalogToken) state.catalogToken = String(patch.catalogToken);
   if (patch.settings) {
     state.settings = Object.assign(state.settings, patch.settings);
     ensureAutoSyncIntervalUpToDate();
@@ -995,9 +1456,11 @@ function applyFastSyncPatch(patch) {
 
   if (patch.inventory !== undefined) {
     state.inventory = patch.inventory;
+    catalogTouched  = true;
     rebuildLocalIndexes();
     if (typeof invalidateConsumptionMatcherCache === "function") invalidateConsumptionMatcherCache();
   } else if (Array.isArray(patch.qtyUpdates) && patch.qtyUpdates.length > 0) {
+    catalogTouched = true;
     patch.qtyUpdates.forEach(u => {
       const rec = state.inventoryMap.get(u.code);
       if (rec) rec.qty = Number(u.qty) || 0;
@@ -1014,9 +1477,11 @@ function applyFastSyncPatch(patch) {
   if (patch.consumptionRequests !== undefined) state.consumptionRequests = patch.consumptionRequests;
   if (patch.consumptionsByCode  !== undefined) {
     state.consumptionsByCode = patch.consumptionsByCode || {};
+    catalogTouched           = true;
   }
   if (patch.pricingMaterials    !== undefined) {
     state.pricingMaterials = patch.pricingMaterials;
+    catalogTouched         = true;
     populatePricingMaterialsDatalists();
   }
   if (patch.auditLogs           !== undefined) state.auditLogs           = patch.auditLogs;
@@ -1027,6 +1492,16 @@ function applyFastSyncPatch(patch) {
   }
   if (patch.syncedAt) state.syncedAt = patch.syncedAt;
   state.lastAutoSyncAt = Date.now();
+
+  if (catalogTouched && state.user && state.catalogToken) {
+    saveUserCatalogCache(state.user.name, {
+      catalogToken:       state.catalogToken,
+      inventory:          state.inventory,
+      priceCatalog:       state.priceCatalog,
+      pricingMaterials:   state.pricingMaterials,
+      consumptionsByCode: state.consumptionsByCode
+    });
+  }
 
   const lastSyncEl = document.getElementById("lastSyncText");
   if (lastSyncEl && state.syncedAt) {
@@ -1047,11 +1522,19 @@ function applyFastSyncPatch(patch) {
 
 function rebuildLocalIndexes() {
   state.inventoryMap = new Map();
-  state.inventory.forEach(item => state.inventoryMap.set(item.code, item));
+  state.inventory.forEach(item => {
+    item._searchHay = `${item.code || ""} ${item.oldCode || ""} ${item.desc || ""} ${item.productName || ""} ${item.size || ""} ${item.material || ""}`.toLowerCase();
+    state.inventoryMap.set(item.code, item);
+  });
 
   state.priceCatalogMap = new Map();
   const srcCatalog = (state.priceCatalog && state.priceCatalog.length > 0) ? state.priceCatalog : state.inventory;
-  srcCatalog.forEach(item => state.priceCatalogMap.set(item.code, item));
+  srcCatalog.forEach(item => {
+    if (!item._searchHay) {
+      item._searchHay = `${item.code || ""} ${item.oldCode || ""} ${item.desc || ""}`.toLowerCase();
+    }
+    state.priceCatalogMap.set(item.code, item);
+  });
 }
 
 function getPriceCatalogItems() {
@@ -1083,24 +1566,26 @@ function populateEntitiesDatalist() {
   (state.priceRequests || []).forEach(prq => { if (prq.customer && prq.customer.trim()) set.add(prq.customer.trim()); });
   (state.billingRequests || []).forEach(req => { if (req.entity && req.entity.trim()) set.add(req.entity.trim()); });
 
-  dl.innerHTML = Array.from(set)
-    .sort((a, b) => a.localeCompare(b, "ar"))
-    .map(name => `<option value="${escapeAttr(name)}"></option>`)
-    .join("");
+  const sorted = Array.from(set).sort((a, b) => a.localeCompare(b, "ar"));
+  const sig    = `${sorted.length}|${sorted[0] || ""}|${sorted[sorted.length - 1] || ""}`;
+  if (sig === _lastEntitiesSig) return;
+  _lastEntitiesSig = sig;
+
+  dl.innerHTML = sorted.map(name => `<option value="${escapeAttr(name)}"></option>`).join("");
 }
 
 function populatePricingMaterialsDatalists() {
   const fabDl = document.getElementById("fabricsDatalist");
   const fibDl = document.getElementById("fibersDatalist");
   const mats  = state.pricingMaterials || { fabrics: [], fibers: [] };
-  if (fabDl) {
-    fabDl.innerHTML = (mats.fabrics || []).map(x => `<option value="${escapeAttr(x)}"></option>`).join("");
-  }
-  if (fibDl) {
-    const fibList = (mats.fibers || []).map(x => typeof normalizeFiberLabelClient === "function" ? normalizeFiberLabelClient(x) : x);
-    const uniqFib = Array.from(new Set(fibList.filter(Boolean)));
-    fibDl.innerHTML = uniqFib.map(x => `<option value="${escapeAttr(x)}"></option>`).join("");
-  }
+  const fabs  = mats.fabrics || [];
+  const fibs  = Array.from(new Set((mats.fibers || []).map(x => typeof normalizeFiberLabelClient === "function" ? normalizeFiberLabelClient(x) : x).filter(Boolean)));
+  const sig   = `${fabs.join("|")}::${fibs.join("|")}`;
+  if (sig === _lastMaterialsSig) return;
+  _lastMaterialsSig = sig;
+
+  if (fabDl) fabDl.innerHTML = fabs.map(x => `<option value="${escapeAttr(x)}"></option>`).join("");
+  if (fibDl) fibDl.innerHTML = fibs.map(x => `<option value="${escapeAttr(x)}"></option>`).join("");
 }
 
 function renderNotifications() {
@@ -1288,8 +1773,35 @@ function registerActionMenu(menuKey, items) {
   return menuKey;
 }
 
+function sanitizeMenuItemsByPermissions(rawItems) {
+  const allowDoc  = canExportExcelDocs();
+  const allowBulk = canExportExcelBulk();
+  const filtered  = [];
+
+  (rawItems || []).forEach(it => {
+    if (!it) return;
+    if (it.divider) {
+      if (filtered.length > 0 && !filtered[filtered.length - 1].divider) {
+        filtered.push(it);
+      }
+      return;
+    }
+    const isExcelCls = typeof it.cls === "string" && it.cls.includes("item-excel");
+    const reqExcel   = it.requiresExcel || (isExcelCls ? "doc" : "");
+    if (reqExcel === "doc"  && !allowDoc)  return;
+    if (reqExcel === "bulk" && !allowBulk) return;
+    if (reqExcel === true   && !allowDoc)  return;
+    filtered.push(it);
+  });
+
+  while (filtered.length > 0 && filtered[filtered.length - 1].divider) {
+    filtered.pop();
+  }
+  return filtered;
+}
+
 function renderActionMenuCell(primaryBtnHtml, menuKey, menuItems) {
-  const validItems = (menuItems || []).filter(Boolean);
+  const validItems = sanitizeMenuItemsByPermissions(menuItems);
   if (validItems.length === 0) {
     return `<div class="action-cell-group">${primaryBtnHtml || ""}</div>`;
   }
@@ -1574,9 +2086,12 @@ function getDepartmentTabsOrder() {
 function applyUserPermissionsUI(pickInitialTab) {
   const p          = state.permissions || {};
   const isAllScope = p.divisionScope === "ALL";
+  const isConDept  = p.department === "CONSUMPTION";
   const navTabsEl  = document.getElementById("mainNavTabs");
   const plan       = getDepartmentTabsOrder();
   const allowedIds = new Set(plan.map(t => t.id));
+
+  applyExcelPermissionsToBody();
 
   if (navTabsEl) {
     navTabsEl.querySelectorAll(".nav-tab").forEach(btn => {
@@ -1596,10 +2111,19 @@ function applyUserPermissionsUI(pickInitialTab) {
 
   updateDynamicColumnHeaders();
 
+  const invTitleEl  = document.getElementById("invCardTitle");
+  const btnLowEx    = document.getElementById("btnExportLowStockExcel");
+  const btnInvEx    = document.getElementById("btnExportInventoryExcel");
+  if (invTitleEl) invTitleEl.textContent = isConDept ? "📦 أصناف واستهلاكات المفروشات (Nefertity)" : "📦 جرد ومتابعة أرصدة المخزون المتاح";
+  if (btnLowEx)   btnLowEx.style.display = isConDept ? "none" : "";
+  if (btnInvEx)   btnInvEx.textContent   = isConDept ? "📊 تصدير الأصناف والاستهلاكات Excel" : "📊 تصدير الجرد Excel";
+
   const btnHealth     = document.getElementById("btnOpenSystemHealth");
+  const btnAudit      = document.getElementById("btnOpenCentralAudit");
   const btnAdmin      = document.getElementById("btnOpenAdminSettings");
   const btnBulkUnpTop = document.getElementById("btnOpenBulkUnpricedConTop");
   if (btnHealth)     btnHealth.style.display     = p.canMonitorSystem ? "inline-flex" : "none";
+  if (btnAudit)      btnAudit.style.display      = (p.canManageAdminSettings || p.canMonitorSystem) ? "inline-flex" : "none";
   if (btnAdmin)      btnAdmin.style.display      = (p.canManageAdminSettings || p.canManageFinanceSettings) ? "inline-flex" : "none";
   if (btnBulkUnpTop) btnBulkUnpTop.style.display = p.canCreateConsumptionRequests ? "inline-flex" : "none";
 
@@ -1613,20 +2137,27 @@ function applyUserPermissionsUI(pickInitialTab) {
     if (el) el.style.display = isAllScope ? "block" : "none";
   });
 
-  const unpricedPill = document.querySelector('#tab-inventory .pill-btn[data-filter="unpriced"]');
-  if (unpricedPill) unpricedPill.style.display = (p.department === "CONSUMPTION") ? "none" : "inline-block";
+  ["byQty", "low", "zero", "unpriced"].forEach(fKey => {
+    const pill = document.querySelector(`#tab-inventory .pill-btn[data-filter="${fKey}"]`);
+    if (pill) pill.style.display = isConDept ? "none" : "inline-block";
+  });
 
   const showConFilters = shouldShowInventoryConsumptionCol();
   ["hasCon", "noCon"].forEach(fKey => {
     const pill = document.querySelector(`#tab-inventory .pill-btn[data-filter="${fKey}"]`);
     if (pill) pill.style.display = showConFilters ? "inline-block" : "none";
   });
-  if (!showConFilters && (state.invFilter === "hasCon" || state.invFilter === "noCon")) {
+
+  if (pickInitialTab && isConDept) {
+    state.invFilter = "all";
+  } else if (pickInitialTab && !isConDept) {
     state.invFilter = "inStock";
-    document.querySelectorAll("#tab-inventory .pill-btn").forEach(btn => {
-      btn.classList.toggle("active", btn.dataset.filter === "inStock");
-    });
+  } else if (!showConFilters && (state.invFilter === "hasCon" || state.invFilter === "noCon")) {
+    state.invFilter = "inStock";
   }
+  document.querySelectorAll("#tab-inventory .pill-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.filter === state.invFilter);
+  });
 
   const prqAdminWrap = document.getElementById("prqAdminControlsWrap");
   if (prqAdminWrap) prqAdminWrap.style.display = p.canCreateDirectQuote ? "block" : "none";
@@ -1729,6 +2260,60 @@ function switchTab(tabName) {
   renderTabByName(tabName);
 }
 
+function handleKpiClick(target) {
+  const p = state.permissions || {};
+  switch (target) {
+    case "inStock":
+      switchTab("inventory");
+      if (typeof setInvFilter === "function") setInvFilter("inStock");
+      break;
+    case "lowStock":
+      switchTab("inventory");
+      if (typeof setInvFilter === "function") setInvFilter("low");
+      break;
+    case "noCon":
+      switchTab("inventory");
+      if (typeof setInvFilter === "function") setInvFilter("noCon");
+      break;
+    case "invAll":
+      switchTab("inventory");
+      if (typeof setInvFilter === "function") setInvFilter("all");
+      break;
+    case "whPending":
+      switchTab("wh-orders");
+      break;
+    case "salesReqPending":
+      switchTab("sales-reqs");
+      break;
+    case "prqPending":
+      switchTab(p.canSeeIncomingPriceRequests ? "sales-prq-incoming" : "sales-prq");
+      break;
+    case "archive":
+      switchTab("archive");
+      break;
+    case "invoices":
+      switchTab("invoices");
+      break;
+    case "finPending":
+      switchTab("fin-incoming");
+      break;
+    case "finSales":
+      switchTab("finance");
+      if (typeof setFinanceQuickFilter === "function") setFinanceQuickFilter("all");
+      break;
+    case "finUncollected":
+      switchTab("finance");
+      if (typeof setFinanceQuickFilter === "function") setFinanceQuickFilter("uncollected");
+      break;
+    case "conPending":
+      switchTab(p.department === "CONSUMPTION" ? "con-incoming" : "consumption");
+      break;
+    case "conReports":
+      switchTab("con-reports");
+      break;
+  }
+}
+
 function renderAllViews() {
   renderNotifications();
   renderKPIs();
@@ -1808,6 +2393,22 @@ function updatePendingBadges() {
   setTxt("badgeCartConSend", (state.conSendCart.items || []).length);
 }
 
+function computeNefertityConsumptionStats() {
+  const nefItems = (state.inventory || []).filter(it => it.division === "Nefertity");
+  const cMap     = state.consumptionsByCode || {};
+  let hasCon     = 0;
+  for (let i = 0; i < nefItems.length; i++) {
+    const rec = cMap[nefItems[i].code];
+    if (rec && ((Array.isArray(rec.fabrics) && rec.fabrics.length > 0) || (Array.isArray(rec.fibers) && rec.fibers.length > 0))) {
+      hasCon++;
+    }
+  }
+  const total = nefItems.length;
+  const noCon = Math.max(0, total - hasCon);
+  const pct   = total > 0 ? Math.round((hasCon / total) * 100) : 0;
+  return { total, hasCon, noCon, pct };
+}
+
 function renderKPIs() {
   const p         = state.permissions;
   const container = document.getElementById("kpiGridContainer");
@@ -1823,25 +2424,33 @@ function renderKPIs() {
     const progCon = conAll.filter(c => c.status === "جاري العمل").length;
     const doneCon = conAll.filter(c => c.status === "تم تحديد الاستهلاك").length;
     const mats    = state.pricingMaterials || { fabrics: [], fibers: [] };
+    const cStats  = computeNefertityConsumptionStats();
 
     cards.push(`
-      <div class="kpi-card rose">
+      <div class="kpi-card rose kpi-clickable" onclick="handleKpiClick('conPending')">
         <div class="kpi-label">طلبات بانتظار الاستهلاك</div>
         <div class="kpi-value">${pendCon}</div>
         <div class="kpi-sub">جاري العمل عليها حالياً: <strong>${progCon}</strong></div>
       </div>
     `);
     cards.push(`
-      <div class="kpi-card green">
+      <div class="kpi-card amber kpi-clickable" onclick="handleKpiClick('noCon')">
+        <div class="kpi-label">أصناف بدون استهلاك مسجّل</div>
+        <div class="kpi-value">${cStats.noCon.toLocaleString("en-US")}</div>
+        <div class="kpi-sub">نسبة الإنجاز الكلية: <strong>${cStats.pct}%</strong> (${cStats.hasCon.toLocaleString("en-US")} من ${cStats.total.toLocaleString("en-US")})</div>
+      </div>
+    `);
+    cards.push(`
+      <div class="kpi-card green kpi-clickable" onclick="handleKpiClick('conReports')">
         <div class="kpi-label">تقارير استهلاك معتمدة</div>
         <div class="kpi-value">${doneCon}</div>
         <div class="kpi-sub">جاهزة للعرض والطباعة والتصدير</div>
       </div>
     `);
     cards.push(`
-      <div class="kpi-card">
+      <div class="kpi-card kpi-clickable" onclick="handleKpiClick('invAll')">
         <div class="kpi-label">أصناف المفروشات (Nefertity)</div>
-        <div class="kpi-value">${(state.inventory || []).length.toLocaleString("en-US")}</div>
+        <div class="kpi-value">${cStats.total.toLocaleString("en-US")}</div>
         <div class="kpi-sub">الخامات النشطة: <strong>${(mats.fabrics || []).length}</strong> • الفايبر: <strong>${(mats.fibers || []).length}</strong></div>
       </div>
     `);
@@ -1899,21 +2508,21 @@ function renderKPIs() {
 
   if (p.department === "FINANCE") {
     cards.push(`
-      <div class="kpi-card purple">
+      <div class="kpi-card purple kpi-clickable" onclick="handleKpiClick('finSales')">
         <div class="kpi-label">مبيعات الشهر (جنيه مصري)</div>
         <div class="kpi-value" style="font-size:21px; direction:ltr; text-align:right;">${formatMoney(roundMoney(monthEgp))} EGP</div>
         <div class="kpi-sub">عدد فواتير الجنيه هذا الشهر: <strong>${monthEgpCount}</strong></div>
       </div>
     `);
     cards.push(`
-      <div class="kpi-card teal">
+      <div class="kpi-card teal kpi-clickable" onclick="handleKpiClick('finSales')">
         <div class="kpi-label">مبيعات الشهر (دولار أمريكي)</div>
         <div class="kpi-value" style="font-size:21px; direction:ltr; text-align:right;">$${formatMoney(roundMoney(monthUsd))}</div>
         <div class="kpi-sub">عدد فواتير الدولار هذا الشهر: <strong>${monthUsdCount}</strong></div>
       </div>
     `);
     cards.push(`
-      <div class="kpi-card amber">
+      <div class="kpi-card amber kpi-clickable" onclick="handleKpiClick('finPending')">
         <div class="kpi-label">فواتير بانتظار التسجيل</div>
         <div class="kpi-value">${pendingFinCount}</div>
         <div class="kpi-sub">تم تسجيلها: <strong>${recordedFinCount}</strong>${rejectedCount > 0 ? ` • مرفوضة: <strong style="color:var(--danger);">${rejectedCount}</strong>` : ""}</div>
@@ -1923,7 +2532,7 @@ function renderKPIs() {
       ? `${formatMoney(roundMoney(uncolEgp))} EGP | $${formatMoney(roundMoney(uncolUsd))}`
       : (uncolUsd > 0 ? `$${formatMoney(roundMoney(uncolUsd))}` : `${formatMoney(roundMoney(uncolEgp))} EGP`);
     cards.push(`
-      <div class="kpi-card red">
+      <div class="kpi-card red kpi-clickable" onclick="handleKpiClick('finUncollected')">
         <div class="kpi-label">إجمالي غير المُحصّل (حسابات العملاء)</div>
         <div class="kpi-value" style="font-size:17px; direction:ltr; text-align:right;">${uncolText}</div>
         <div class="kpi-sub">فواتير بانتظار السداد أو جزئية: <strong>${uncolCount}</strong></div>
@@ -1946,14 +2555,14 @@ function renderKPIs() {
     });
 
     cards.push(`
-      <div class="kpi-card green">
+      <div class="kpi-card green kpi-clickable" onclick="handleKpiClick('inStock')">
         <div class="kpi-label">الأصناف المتوفرة بالمخزون</div>
         <div class="kpi-value">${inStockCount.toLocaleString("en-US")}</div>
         <div class="kpi-sub">إجمالي القطع: <strong>${roundQty(totalPieces).toLocaleString("en-US")}</strong></div>
       </div>
     `);
     cards.push(`
-      <div class="kpi-card amber">
+      <div class="kpi-card amber kpi-clickable" onclick="handleKpiClick('lowStock')">
         <div class="kpi-label">أصناف برصيد منخفض</div>
         <div class="kpi-value">${lowCount.toLocaleString("en-US")}</div>
         <div class="kpi-sub">أقل من أو يساوي ${threshold} قطع</div>
@@ -1966,7 +2575,7 @@ function renderKPIs() {
       o => (o.warehouseStatus === "بانتظار التسليم من المخازن" || o.warehouseStatus === "بانتظار الصرف من المخازن") && o.status !== "ملغاة"
     ).length;
     cards.push(`
-      <div class="kpi-card red">
+      <div class="kpi-card red kpi-clickable" onclick="handleKpiClick('whPending')">
         <div class="kpi-label">طلبات بانتظار التسليم</div>
         <div class="kpi-value">${pendingWh}</div>
         <div class="kpi-sub">واردة من إدارة المبيعات</div>
@@ -1979,7 +2588,7 @@ function renderKPIs() {
       r => r.sendToSales === "نعم" && r.status === "بانتظار إصدار الفاتورة"
     ).length;
     cards.push(`
-      <div class="kpi-card amber">
+      <div class="kpi-card amber kpi-clickable" onclick="handleKpiClick('salesReqPending')">
         <div class="kpi-label">طلبات الفوترة الواردة</div>
         <div class="kpi-value">${pendingReq}</div>
         <div class="kpi-sub">واردة من المخازن والإدارة المالية</div>
@@ -1990,7 +2599,7 @@ function renderKPIs() {
   if (p.canPriceRequests) {
     const pendingPrq = (state.priceRequests || []).filter(r => r.status === "بانتظار التسعير").length;
     cards.push(`
-      <div class="kpi-card teal">
+      <div class="kpi-card teal kpi-clickable" onclick="handleKpiClick('prqPending')">
         <div class="kpi-label">عروض أسعار بانتظار التسعير</div>
         <div class="kpi-value">${pendingPrq}</div>
         <div class="kpi-sub">طلبات واردة بانتظار اعتماد التسعير</div>
@@ -2010,7 +2619,7 @@ function renderKPIs() {
     });
 
     cards.push(`
-      <div class="kpi-card">
+      <div class="kpi-card kpi-clickable" onclick="handleKpiClick('archive')">
         <div class="kpi-label">حركات المخزن (اليوم / الشهر)</div>
         <div class="kpi-value">${todayDelSet.size + todayInSet.size}</div>
         <div class="kpi-sub">تسليم <strong>${todayDelSet.size}</strong> | إضافة <strong>${todayInSet.size}</strong> • الشهر: <strong>${monthSet.size}</strong></div>
@@ -2020,21 +2629,21 @@ function renderKPIs() {
 
   if (p.canViewAllInvoices) {
     cards.push(`
-      <div class="kpi-card purple">
+      <div class="kpi-card purple kpi-clickable" onclick="handleKpiClick('invoices')">
         <div class="kpi-label">مبيعات الشهر (جنيه مصري)</div>
         <div class="kpi-value" style="font-size:20px; direction:ltr; text-align:right;">${formatMoney(roundMoney(monthEgp))} EGP</div>
         <div class="kpi-sub">عدد فواتير الجنيه: <strong>${monthEgpCount}</strong></div>
       </div>
     `);
     cards.push(`
-      <div class="kpi-card teal">
+      <div class="kpi-card teal kpi-clickable" onclick="handleKpiClick('invoices')">
         <div class="kpi-label">مبيعات الشهر (دولار أمريكي)</div>
         <div class="kpi-value" style="font-size:20px; direction:ltr; text-align:right;">$${formatMoney(roundMoney(monthUsd))}</div>
         <div class="kpi-sub">عدد فواتير الدولار: <strong>${monthUsdCount}</strong></div>
       </div>
     `);
     cards.push(`
-      <div class="kpi-card green">
+      <div class="kpi-card green kpi-clickable" onclick="handleKpiClick('invoices')">
         <div class="kpi-label">دورة الفواتير (قيد التنفيذ / مكتملة)</div>
         <div class="kpi-value">${inProgressCount} <span style="font-size:14px; font-weight:700; color:var(--text-muted);">قيد التنفيذ</span></div>
         <div class="kpi-sub">مكتملة الدورة: <strong>${completedCount}</strong>${rejectedCount > 0 ? ` • تحتاج مراجعة: <strong style="color:var(--danger);">${rejectedCount}</strong>` : ""}</div>
@@ -2043,11 +2652,12 @@ function renderKPIs() {
 
     if (p.department === "DEV") {
       const pendingCon = (state.consumptionRequests || []).filter(c => c.status !== "تم تحديد الاستهلاك").length;
+      const cStats     = computeNefertityConsumptionStats();
       cards.push(`
-        <div class="kpi-card rose">
-          <div class="kpi-label">طلبات استهلاك المفروشات</div>
-          <div class="kpi-value">${pendingCon}</div>
-          <div class="kpi-sub">معلّقة / جاري العمل • معتمدة: <strong>${(state.consumptionRequests || []).length - pendingCon}</strong></div>
+        <div class="kpi-card rose kpi-clickable" onclick="handleKpiClick('noCon')">
+          <div class="kpi-label">استهلاكات المفروشات (بدون استهلاك)</div>
+          <div class="kpi-value">${cStats.noCon.toLocaleString("en-US")}</div>
+          <div class="kpi-sub">إنجاز: <strong>${cStats.pct}%</strong> • طلبات معلّقة: <strong>${pendingCon}</strong></div>
         </div>
       `);
     }
@@ -2219,6 +2829,141 @@ async function refreshSystemHealth() {
   }
 }
 
+function openCentralAuditModal() {
+  if (!state.permissions.canManageAdminSettings && !state.permissions.canMonitorSystem) return;
+  populateCentralAuditUsers();
+  updateLoadOlderBtnUI();
+  renderCentralAuditTable();
+  const modal = document.getElementById("centralAuditModal");
+  if (modal) modal.style.display = "flex";
+}
+
+function populateCentralAuditUsers() {
+  const sel = document.getElementById("centralAuditUser");
+  if (!sel) return;
+  const prev  = sel.value;
+  const users = Array.from(new Set((state.auditLogs || []).map(a => a.userName).filter(Boolean))).sort((a, b) => a.localeCompare(b, "ar"));
+  sel.innerHTML = `<option value="">جميع المستخدمين</option>` + users.map(u => `<option value="${escapeAttr(u)}">${escapeHtml(u)}</option>`).join("");
+  if (prev && users.includes(prev)) sel.value = prev;
+}
+
+function onCentralAuditFilterChange() {
+  debounceUi("centralAudit", renderCentralAuditTable, 160);
+}
+
+function getFilteredCentralAuditLogs() {
+  const q        = (document.getElementById("centralAuditSearch")?.value || "").trim().toLowerCase();
+  const userF    = document.getElementById("centralAuditUser")?.value || "";
+  const divF     = document.getElementById("centralAuditDiv")?.value || "";
+  const dateFrom = document.getElementById("centralAuditDateFrom")?.value || "";
+  const dateTo   = document.getElementById("centralAuditDateTo")?.value || "";
+  const tokens   = q ? q.split(/\s+/).filter(Boolean) : [];
+
+  return (state.auditLogs || []).filter(ev => {
+    if (userF && ev.userName !== userF) return false;
+    if (divF  && (ev.division || "") !== divF) return false;
+    const evDate = (ev.timestamp || "").slice(0, 10);
+    if (dateFrom && evDate && evDate < dateFrom) return false;
+    if (dateTo   && evDate && evDate > dateTo)   return false;
+    if (tokens.length > 0) {
+      const hay = `${ev.docId || ""} ${ev.refId || ""} ${ev.action || ""} ${ev.status || ""} ${ev.userName || ""} ${ev.userRole || ""} ${ev.notes || ""}`.toLowerCase();
+      if (!tokens.every(t => hay.includes(t))) return false;
+    }
+    return true;
+  });
+}
+
+function renderCentralAuditTable() {
+  const tbody = document.getElementById("centralAuditBody");
+  const sumEl = document.getElementById("centralAuditSummary");
+  if (!tbody) return;
+
+  const list = getFilteredCentralAuditLogs();
+  if (sumEl) sumEl.textContent = `إجمالي العمليات المطابقة: ${list.length.toLocaleString("en-US")} (من أصل ${(state.auditLogs || []).length.toLocaleString("en-US")} عملية محمّلة)`;
+
+  if (list.length === 0) {
+    tbody.innerHTML = renderEmptyTableRow(7, "🛡️", "لا توجد عمليات مطابقة لمعايير البحث", "جرّب تعديل الفلاتر أو تحميل السجل الأقدم.");
+    return;
+  }
+
+  const slice = list.slice(0, 250);
+  tbody.innerHTML = slice.map(ev => {
+    let stCls = "qty-zero";
+    if (ev.status.includes("تم التسليم") || ev.status.includes("تم تسجيل") || ev.status.includes("تم التسعير") || ev.status.includes("تم تحديد") || ev.status.includes("تم التحصيل") || ev.status === "معتمد" || ev.status === "مطبّق") stCls = "qty-ok";
+    else if (ev.status.includes("رفض") || ev.status.includes("ملغ") || ev.status.includes("عكس")) stCls = "qty-out";
+    else if (ev.status.includes("بانتظار") || ev.status.includes("جاري")) stCls = "qty-low";
+
+    return `
+      <tr>
+        <td style="white-space:nowrap; font-size:12px;">${escapeHtml(formatStamp12h(ev.timestamp))}</td>
+        <td>
+          <span class="code-cell" style="cursor:pointer;" title="اضغط لنسخ رقم المستند" onclick="copyTextToClipboard('${escapeAttr(ev.docId || "")}')">${escapeHtml(ev.docId || "-")}</span>
+          ${ev.refId ? `<div style="font-size:11px; color:var(--text-muted); direction:ltr;">${escapeHtml(ev.refId)}</div>` : ""}
+        </td>
+        <td style="text-align:center;">${ev.division === "ALL" ? `<span class="div-badge" style="background:#e0e7ff; color:#3730a3;">النظام</span>` : renderDivisionBadge(ev.division)}</td>
+        <td style="font-weight:700; color:var(--primary-blue);">${escapeHtml(ev.action || "-")}</td>
+        <td style="text-align:center;"><span class="qty-badge ${stCls}" style="font-size:11px;">${escapeHtml(ev.status || "-")}</span></td>
+        <td>
+          <strong>${escapeHtml(ev.userName || "-")}</strong>
+          <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(ev.userRole || "")}</div>
+        </td>
+        <td style="font-size:12px; max-width:280px; white-space:normal; line-height:1.5;">${escapeHtml(ev.notes || "-")}</td>
+      </tr>
+    `;
+  }).join("") + (list.length > 250
+    ? `<tr><td colspan="7" style="text-align:center; padding:10px; font-size:12.5px; color:var(--text-muted); font-weight:700;">يتم عرض أحدث 250 عملية فقط من أصل ${list.length} — استخدم البحث أو التصدير لعرض الباقي.</td></tr>`
+    : "");
+}
+
+function resetCentralAuditFilters() {
+  ["centralAuditSearch", "centralAuditUser", "centralAuditDiv", "centralAuditDateFrom", "centralAuditDateTo"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  renderCentralAuditTable();
+}
+
+function exportCentralAuditExcel() {
+  if (!canExportExcelBulk()) {
+    showToast("صلاحية تصدير التقارير الجماعية Excel موقوفة حالياً من مسؤول النظام.", true);
+    return;
+  }
+  const list = getFilteredCentralAuditLogs();
+  if (list.length === 0) {
+    showToast("لا توجد سجلات تدقيق لتصديرها.", true);
+    return;
+  }
+  const today = getServerTodayStr();
+  exportExcelRTL({
+    fileName:    `MEi_Audit_Log_${today}.xlsx`,
+    sheetName:   "سجل التدقيق",
+    titleBanner: "سجل التدقيق والعمليات المركزي — مجموعة المحمدين (MEi Group)",
+    metaLines:   [`التاريخ: ${today}`, `المسؤول: ${state.user ? state.user.name : ""}`, `عدد العمليات: ${list.length}`],
+    columns: [
+      { header: "التاريخ والوقت", key: "timestamp", width: 22, align: "center" },
+      { header: "رقم المستند",    key: "docId",     width: 22, align: "center" },
+      { header: "المرجع",         key: "refId",     width: 20, align: "center" },
+      { header: "القطاع",         key: "division",  width: 14, align: "center" },
+      { header: "العملية",        key: "action",    width: 26, align: "right"  },
+      { header: "الحالة",         key: "status",    width: 20, align: "center" },
+      { header: "المستخدم",       key: "userName",  width: 20, align: "right"  },
+      { header: "الدور الوظيفي",  key: "userRole",  width: 24, align: "right"  },
+      { header: "الملاحظات",      key: "notes",     width: 44, align: "right"  }
+    ],
+    rows: list.map(ev => ({
+      timestamp: formatStamp12h(ev.timestamp),
+      docId:     ev.docId || "-",
+      refId:     ev.refId || "-",
+      division:  ev.division || "-",
+      action:    ev.action || "-",
+      status:    ev.status || "-",
+      userName:  ev.userName || "-",
+      userRole:  ev.userRole || "-",
+      notes:     ev.notes || ""
+    }))
+  });
+}
+
 function openAdminSettingsModal() {
   if (!state.permissions.canManageAdminSettings && !state.permissions.canManageFinanceSettings) return;
   hideAlert("adminSetAlert");
@@ -2241,6 +2986,11 @@ function openAdminSettingsModal() {
   if (inpSync) inpSync.value   = syncSec;
   if (chkOld)  chkOld.checked  = showOldCode;
 
+  EXCEL_PERM_FIELDS.forEach(f => {
+    const el = document.getElementById(f.id);
+    if (el) el.checked = state.settings[f.key] !== false;
+  });
+
   document.querySelectorAll('input[name="salesPrqModeRadio"]').forEach(r => {
     r.checked = (r.value === prqMode);
   });
@@ -2249,6 +2999,13 @@ function openAdminSettingsModal() {
   highlightAutoSyncPresets();
   const modal = document.getElementById("adminSettingsModal");
   if (modal) modal.style.display = "flex";
+}
+
+function setAllExcelExportPermissions(enabled) {
+  EXCEL_PERM_FIELDS.forEach(f => {
+    const el = document.getElementById(f.id);
+    if (el) el.checked = Boolean(enabled);
+  });
 }
 
 function openFinancePricingSettingsModal() { openAdminSettingsModal(); }
@@ -2316,19 +3073,25 @@ async function saveAdminSettings() {
     return;
   }
 
+  const payload = {
+    action:                  "saveAdminSettings",
+    userName:                state.user.name,
+    pin:                     state.pin,
+    showFinanceInitialPrice: showFin,
+    financePriceRatio:       ratioFin,
+    showCostToSales:         showCostSales,
+    salesPrqMode:            salesPrqMode,
+    autoSyncIntervalSec:     autoSyncSec,
+    showOldCodeDefault:      showOldCode
+  };
+
+  EXCEL_PERM_FIELDS.forEach(f => {
+    payload[f.key] = Boolean(document.getElementById(f.id)?.checked);
+  });
+
   startSteppedLoader("financeSettings");
   try {
-    const res = await apiPost({
-      action:                  "saveAdminSettings",
-      userName:                state.user.name,
-      pin:                     state.pin,
-      showFinanceInitialPrice: showFin,
-      financePriceRatio:       ratioFin,
-      showCostToSales:         showCostSales,
-      salesPrqMode:            salesPrqMode,
-      autoSyncIntervalSec:     autoSyncSec,
-      showOldCodeDefault:      showOldCode
-    });
+    const res = await apiPost(payload);
 
     if (!res.ok) {
       if (res.authError) { closeModal("adminSettingsModal"); handleLogout(false); return; }
@@ -2339,7 +3102,7 @@ async function saveAdminSettings() {
     closeModal("adminSettingsModal");
     if (res.syncPatch) applyFastSyncPatch(res.syncPatch);
     else await syncAllData(true, true);
-    showToast(res.message || "تم حفظ وتطبيق إعدادات النظام والصلاحيات بنجاح.");
+    showToast(res.message || "تم حفظ وتطبيق إعدادات النظام وصلاحيات Excel بنجاح.");
   } catch (err) {
     showAlert("adminSetAlert", "تعذر الاتصال بالخادم أثناء حفظ الإعدادات، يرجى المحاولة مجدداً.");
   } finally {
@@ -2402,7 +3165,7 @@ function searchSingleAddItems() {
 
   for (let i = 0; i < list.length; i++) {
     const it  = list[i];
-    const hay = `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
+    const hay = it._searchHay || `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
     if (tokens.every(t => hay.includes(t))) {
       matches.push(it);
       if (matches.length >= 20) break;

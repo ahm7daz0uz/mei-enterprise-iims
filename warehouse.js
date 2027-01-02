@@ -1,6 +1,13 @@
-function onInvSearchInput() {
+let _lastArchDropSig = "";
+let _loadingChartJs  = false;
+
+function onInvSearchInput(immediate) {
   state.invPage = 1;
-  renderInventory();
+  if (immediate === true || typeof debounceUi !== "function") {
+    renderInventory();
+  } else {
+    debounceUi("invSearch", renderInventory, 180);
+  }
 }
 
 function setInvFilter(filter) {
@@ -10,6 +17,225 @@ function setInvFilter(filter) {
     btn.classList.toggle("active", btn.dataset.filter === filter);
   });
   renderInventory();
+}
+
+function toggleInvSort(col) {
+  if (!col) return;
+  if (state.invSortCol === col) {
+    if (state.invSortDir === "asc") state.invSortDir = "desc";
+    else {
+      state.invSortCol = "";
+      state.invSortDir = "asc";
+    }
+  } else {
+    state.invSortCol = col;
+    state.invSortDir = (col === "qty" || col === "costEgp" || col === "initialSalePrice") ? "desc" : "asc";
+  }
+  state.invPage = 1;
+  renderInventory();
+}
+
+function updateInvSortHeadersUI() {
+  document.querySelectorAll("#tab-inventory th.sortable-th").forEach(th => {
+    const col    = th.dataset.sort || "";
+    const ind    = th.querySelector(".sort-ind");
+    const active = Boolean(state.invSortCol && state.invSortCol === col);
+    th.classList.toggle("sort-active", active);
+    if (ind) {
+      ind.textContent = active ? (state.invSortDir === "asc" ? " ▲" : " ▼") : "";
+    }
+  });
+}
+
+function changeInvPageSize(rawVal) {
+  const num = parseInt(rawVal, 10);
+  if (!isNaN(num) && num >= 10 && num <= 500) {
+    state.invPageSize = num;
+    state.invPage     = 1;
+    renderInventory();
+  }
+}
+
+function toggleInvRowSelect(code, checked) {
+  if (!code) return;
+  if (checked) state.invSelectedCodes.add(code);
+  else state.invSelectedCodes.delete(code);
+  syncInvSelectAllCheckbox();
+  updateInvBatchBar();
+}
+
+function toggleInvSelectAll(checked) {
+  const boxes = document.querySelectorAll("#invTableBody .inv-row-chk");
+  boxes.forEach(cb => {
+    cb.checked = Boolean(checked);
+    const code = cb.dataset.code || "";
+    if (!code) return;
+    if (checked) state.invSelectedCodes.add(code);
+    else state.invSelectedCodes.delete(code);
+  });
+  updateInvBatchBar();
+}
+
+function syncInvSelectAllCheckbox() {
+  const selectAll = document.getElementById("chkInvSelectAll");
+  if (!selectAll) return;
+  const boxes = Array.from(document.querySelectorAll("#invTableBody .inv-row-chk"));
+  if (boxes.length === 0) {
+    selectAll.checked       = false;
+    selectAll.indeterminate = false;
+    return;
+  }
+  const checkedCnt        = boxes.filter(b => b.checked).length;
+  selectAll.checked       = checkedCnt === boxes.length;
+  selectAll.indeterminate = checkedCnt > 0 && checkedCnt < boxes.length;
+}
+
+function clearInvSelection() {
+  state.invSelectedCodes.clear();
+  document.querySelectorAll("#invTableBody .inv-row-chk").forEach(cb => { cb.checked = false; });
+  const selectAll = document.getElementById("chkInvSelectAll");
+  if (selectAll) {
+    selectAll.checked       = false;
+    selectAll.indeterminate = false;
+  }
+  updateInvBatchBar();
+}
+
+function updateInvBatchBar() {
+  const bar     = document.getElementById("invBatchBar");
+  const cntEl   = document.getElementById("invBatchCount");
+  const actsEl  = document.getElementById("invBatchActions");
+  if (!bar || !cntEl || !actsEl) return;
+
+  const validCodes = [];
+  state.invSelectedCodes.forEach(c => {
+    if (state.inventoryMap.has(c)) validCodes.push(c);
+  });
+  if (validCodes.length !== state.invSelectedCodes.size) {
+    state.invSelectedCodes = new Set(validCodes);
+  }
+
+  const count = state.invSelectedCodes.size;
+  if (count === 0) {
+    bar.style.display = "none";
+    return;
+  }
+
+  cntEl.textContent = count;
+  const p    = state.permissions || {};
+  const btns = [];
+
+  if (p.department === "CONSUMPTION") {
+    if (p.canSubmitDirectConsumption) {
+      btns.push(`<button type="button" class="btn btn-con btn-sm" onclick="sendSelectedInvTo('CON_SEND')">📤 إرسال للاستهلاك المباشر</button>`);
+    }
+  } else if (p.department === "SALES") {
+    if (p.canCreateInvoices) {
+      btns.push(`<button type="button" class="btn btn-purple btn-sm" onclick="sendSelectedInvTo('INV')">🧾 إرسال للفاتورة</button>`);
+    }
+    if (p.canCreatePriceRequests) {
+      btns.push(`<button type="button" class="btn btn-teal btn-sm" onclick="sendSelectedInvTo('PRQ')">🏷️ إرسال لعرض الأسعار</button>`);
+    }
+  } else if (p.department === "FINANCE") {
+    if (p.canCreateBillingRequests) {
+      btns.push(`<button type="button" class="btn btn-warning btn-sm" onclick="sendSelectedInvTo('BREQ')">📨 لطلب الفوترة</button>`);
+    }
+    if (p.canCreatePriceRequests) {
+      btns.push(`<button type="button" class="btn btn-teal btn-sm" onclick="sendSelectedInvTo('PRQ')">🏷️ لعرض الأسعار</button>`);
+    }
+  } else {
+    if (p.canWarehouseOps) {
+      btns.push(`<button type="button" class="btn btn-danger btn-sm" onclick="sendSelectedInvTo('OUT')">📤 لإذن تسليم</button>`);
+      btns.push(`<button type="button" class="btn btn-success btn-sm" onclick="sendSelectedInvTo('IN')">📥 لإضافة / مرتجع</button>`);
+    }
+    if (p.canCreateInvoices) {
+      btns.push(`<button type="button" class="btn btn-purple btn-sm" onclick="sendSelectedInvTo('INV')">🧾 للفاتورة</button>`);
+    }
+    if (p.canCreatePriceRequests) {
+      btns.push(`<button type="button" class="btn btn-teal btn-sm" onclick="sendSelectedInvTo('PRQ')">🏷️ لعرض الأسعار</button>`);
+    }
+    if (p.canCreateBillingRequests) {
+      btns.push(`<button type="button" class="btn btn-warning btn-sm" onclick="sendSelectedInvTo('BREQ')">📨 لطلب الفوترة</button>`);
+    }
+    if (p.canCreateConsumptionRequests) {
+      btns.push(`<button type="button" class="btn btn-con btn-sm" onclick="sendSelectedInvTo('CON')">🧵 لطلب استهلاك</button>`);
+    }
+    if (p.canSubmitDirectConsumption) {
+      btns.push(`<button type="button" class="btn btn-primary btn-sm" onclick="sendSelectedInvTo('CON_SEND')">📤 إرسال استهلاك</button>`);
+    }
+  }
+
+  if (btns.length === 0) {
+    bar.style.display = "none";
+    return;
+  }
+
+  actsEl.innerHTML  = btns.join("");
+  bar.style.display = "flex";
+}
+
+function sendSelectedInvTo(target) {
+  const codes = Array.from(state.invSelectedCodes).filter(c => state.inventoryMap.has(c));
+  if (codes.length === 0) {
+    showToast("يرجى تحديد صنف واحد على الأقل أولاً.", true);
+    return;
+  }
+
+  let res       = { added: 0, skipped: [] };
+  let targetTab = "inventory";
+
+  if (target === "CON" || target === "CON_SEND") {
+    const nefCodes = codes.filter(c => {
+      const it = state.inventoryMap.get(c);
+      return it && it.division === "Nefertity";
+    });
+    if (nefCodes.length === 0) {
+      showToast("الأصناف المحددة لا تحتوي على منتجات مفروشات (Nefertity).", true);
+      return;
+    }
+    const items = nefCodes.map(c => ({ code: c, requesterNote: "" }));
+    if (target === "CON" && typeof addBulkItemsToConCart === "function") {
+      res       = addBulkItemsToConCart(items);
+      targetTab = "consumption";
+    } else if (target === "CON_SEND" && typeof addBulkItemsToConSendCart === "function") {
+      res       = addBulkItemsToConSendCart(items);
+      targetTab = "con-send";
+    }
+  } else {
+    const items = codes.map(c => ({ code: c, qty: 1 }));
+    if ((target === "OUT" || target === "IN") && typeof addBulkItemsToPermitCart === "function") {
+      res       = addBulkItemsToPermitCart(target, items);
+      targetTab = target === "OUT" ? "out" : "in";
+    } else if (target === "INV" && typeof addBulkItemsToInvoiceCart === "function") {
+      res       = addBulkItemsToInvoiceCart(items);
+      targetTab = "invoicing";
+    } else if (target === "PRQ" && typeof addBulkItemsToPrqCart === "function") {
+      res       = addBulkItemsToPrqCart(items);
+      targetTab = "price-reqs";
+    } else if (target === "BREQ" && typeof addBulkItemsToBreqCart === "function") {
+      res       = addBulkItemsToBreqCart(items);
+      targetTab = "fin-billing-req";
+    }
+  }
+
+  clearInvSelection();
+  switchTab(targetTab);
+  if (res.skipped && res.skipped.length > 0) {
+    showToast(`تم إرسال (${res.added}) صنف، وتم تجاوز (${res.skipped.length}) لعدم كفاية الرصيد أو وجود ملاحظة.`, true);
+  } else {
+    showToast(`تم إرسال (${res.added}) صنف محدد إلى القائمة بنجاح.`);
+  }
+}
+
+function formatOldCodeCellHtml(oldCode) {
+  const clean = (oldCode || "").toString().trim();
+  if (!clean || clean === "-") return `<span style="color:var(--text-muted);">-</span>`;
+  const parts = clean.split(/[\s,،\/]+/).map(s => s.trim()).filter(Boolean);
+  if (parts.length <= 1) {
+    const safe = escapeAttr(clean);
+    return `<span class="old-code-single" title="اضغط لنسخ الكود القديم" onclick="copyTextToClipboard('${safe}', 'الكود القديم')">${escapeHtml(clean)}</span>`;
+  }
+  return `<div class="old-code-multi">${parts.map(p => `<span class="old-code-chip" title="اضغط لنسخ الكود" onclick="copyTextToClipboard('${escapeAttr(p)}', 'الكود القديم')">${escapeHtml(p)}</span>`).join("")}</div>`;
 }
 
 function getInventoryConsumptionData(code) {
@@ -91,18 +317,30 @@ function getFilteredInventory() {
     if (state.invFilter === "hasCon"   && !(item.division === "Nefertity" && hasInventoryConsumption(item.code))) return false;
     if (state.invFilter === "noCon"    && !(item.division === "Nefertity" && !hasInventoryConsumption(item.code))) return false;
     if (tokens.length === 0) return true;
-    let conText = "";
+    const baseHay = item._searchHay || `${item.code} ${item.oldCode} ${item.desc}`.toLowerCase();
+    if (tokens.every(t => baseHay.includes(t))) return true;
     if (showConCol && item.division === "Nefertity") {
       const cData = getInventoryConsumptionData(item.code);
       if (cData.fabrics.length > 0 || cData.fibers.length > 0) {
-        conText = " " + cData.fabrics.map(f => f.name).join(" ") + " " + cData.fibers.map(f => f.name).join(" ");
+        const fullHay = `${baseHay} ${cData.fabrics.map(f => f.name).join(" ")} ${cData.fibers.map(f => f.name).join(" ")}`.toLowerCase();
+        return tokens.every(t => fullHay.includes(t));
       }
     }
-    const hay = `${item.code} ${item.oldCode} ${item.desc}${conText}`.toLowerCase();
-    return tokens.every(t => hay.includes(t));
+    return false;
   });
 
-  if (state.invFilter === "byQty") {
+  if (state.invSortCol) {
+    const col = state.invSortCol;
+    const dir = state.invSortDir === "desc" ? -1 : 1;
+    list.sort((a, b) => {
+      if (col === "qty" || col === "costEgp" || col === "initialSalePrice") {
+        return ((Number(a[col]) || 0) - (Number(b[col]) || 0)) * dir;
+      }
+      const va = (a[col] || "").toString();
+      const vb = (b[col] || "").toString();
+      return va.localeCompare(vb, "ar", { numeric: true }) * dir;
+    });
+  } else if (state.invFilter === "byQty") {
     list.sort((a, b) => (Number(b.qty) || 0) - (Number(a.qty) || 0));
   }
 
@@ -118,6 +356,12 @@ function renderInventory() {
   const showConCol  = typeof shouldShowInventoryConsumptionCol === "function" && shouldShowInventoryConsumptionCol();
 
   updateDynamicColumnHeaders();
+  updateInvSortHeadersUI();
+
+  const pageSizeSel = document.getElementById("invPageSizeSelect");
+  if (pageSizeSel && Number(pageSizeSel.value) !== state.invPageSize) {
+    pageSizeSel.value = String(state.invPageSize);
+  }
 
   if (q && q !== "-") {
     const exactOldMatches = state.inventory.filter(it => (it.oldCode || "").toLowerCase() === q);
@@ -140,7 +384,7 @@ function renderInventory() {
   const start   = (state.invPage - 1) * state.invPageSize;
   const slice   = filtered.slice(start, start + state.invPageSize);
   const tbody   = document.getElementById("invTableBody");
-  const colSpan = 6 + (p.canSeeCost ? 1 : 0) + (showFinInit ? 1 : 0) + (showConCol ? 1 : 0);
+  const colSpan = 7 + (p.canSeeCost ? 1 : 0) + (showFinInit ? 1 : 0) + (showConCol ? 1 : 0);
 
   if (slice.length === 0) {
     tbody.innerHTML = renderEmptyTableRow(
@@ -151,8 +395,10 @@ function renderInventory() {
     );
   } else {
     tbody.innerHTML = slice.map(item => {
-      const badgeCls = item.qty <= 0 ? "qty-zero" : (item.qty <= threshold ? "qty-low" : "qty-ok");
-      const safeCode = escapeAttr(item.code);
+      const badgeCls   = item.qty <= 0 ? "qty-zero" : (item.qty <= threshold ? "qty-low" : "qty-ok");
+      const safeCode   = escapeAttr(item.code);
+      const isSelected = state.invSelectedCodes.has(item.code);
+      const itemHasCon = (item.division === "Nefertity") && hasInventoryConsumption(item.code);
 
       const costCell = p.canSeeCost
         ? `<td style="text-align:center; font-weight:700; color:${item.costEgp > 0 ? "var(--primary-blue)" : "var(--warning)"}; direction:ltr;">${item.costEgp > 0 ? formatMoney(item.costEgp) : "غير مسعر"}</td>`
@@ -183,7 +429,9 @@ function renderInventory() {
         primaryBtn = finBtns.join("");
       } else if (p.department === "CONSUMPTION") {
         if (p.canSubmitDirectConsumption && item.division === "Nefertity") {
-          primaryBtn = `<button type="button" class="btn btn-con btn-xs" onclick="quickAddToConSend('${safeCode}')">📤 إرسال استهلاك</button>`;
+          primaryBtn = itemHasCon
+            ? `<button type="button" class="btn btn-con-edit btn-xs" onclick="quickAddToConSend('${safeCode}')">✏️ تعديل استهلاك</button>`
+            : `<button type="button" class="btn btn-con btn-xs" onclick="quickAddToConSend('${safeCode}')">📤 إرسال استهلاك</button>`;
         } else {
           primaryBtn = `<span style="color:var(--text-muted); font-size:11.5px; font-weight:700;">للعرض فقط</span>`;
         }
@@ -207,7 +455,11 @@ function renderInventory() {
           moreItems.push({ icon: "🧵", label: "إضافة لطلب الاستهلاك", onClick: () => quickAddToCon(item.code) });
         }
         if (p.canSubmitDirectConsumption && item.division === "Nefertity") {
-          moreItems.push({ icon: "📤", label: "إرسال استهلاك مباشر", onClick: () => quickAddToConSend(item.code) });
+          moreItems.push({
+            icon: itemHasCon ? "✏️" : "📤",
+            label: itemHasCon ? "تعديل استهلاك مباشر" : "إرسال استهلاك مباشر",
+            onClick: () => quickAddToConSend(item.code)
+          });
         }
         if (p.canViewWarehouseLogs) {
           moreItems.push({ icon: "📋", label: "كارت حركة الصنف", onClick: () => openItemCard(item.code) });
@@ -223,9 +475,17 @@ function renderInventory() {
       const actionsCellHtml = renderActionMenuCell(primaryBtn, `inv_${item.code}`, moreItems);
 
       return `
-        <tr>
-          <td class="code-cell">${escapeHtml(item.code)}</td>
-          <td class="old-code-cell">${escapeHtml(item.oldCode)}</td>
+        <tr class="${isSelected ? "row-selected" : ""}">
+          <td style="text-align:center;">
+            <input type="checkbox" class="inv-row-chk" data-code="${safeCode}" ${isSelected ? "checked" : ""} onchange="toggleInvRowSelect('${safeCode}', this.checked)">
+          </td>
+          <td class="code-cell">
+            <div class="code-copy-wrap">
+              <span>${escapeHtml(item.code)}</span>
+              <button type="button" class="copy-mini-btn" title="نسخ كود المنتج" onclick="copyTextToClipboard('${safeCode}', 'كود المنتج'); event.stopPropagation();">📋</button>
+            </div>
+          </td>
+          <td class="old-code-cell">${formatOldCodeCellHtml(item.oldCode)}</td>
           <td style="text-align:center;">${renderDivisionBadge(item.division)}</td>
           <td class="desc-cell">${escapeHtml(item.desc)}</td>
           ${costCell}
@@ -241,6 +501,8 @@ function renderInventory() {
   document.getElementById("invPageInfo").textContent = `صفحة ${state.invPage} من ${totalPages}`;
   document.getElementById("btnPrevPage").disabled    = state.invPage <= 1;
   document.getElementById("btnNextPage").disabled    = state.invPage >= totalPages;
+  syncInvSelectAllCheckbox();
+  updateInvBatchBar();
 }
 
 function changeInvPage(delta) {
@@ -344,6 +606,7 @@ function renderWarehouseOrders() {
 
   tbody.innerHTML = list.map(o => {
     const safeInvId   = escapeAttr(o.invoiceId);
+    const safeOutId   = escapeAttr(o.linkedOutId || "");
     const totalPieces = roundQty((o.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0));
     const isPending   = isWhPendingStatus(o.warehouseStatus) && o.status !== "ملغاة";
     const isCanceled  = o.status === "ملغاة";
@@ -365,9 +628,12 @@ function renderWarehouseOrders() {
     return `
       <tr style="${isCanceled ? "opacity:0.6;" : ""}">
         <td class="code-cell">
-          <a href="javascript:void(0)" class="doc-link" onclick="printWarehouseOrderSlip('${safeInvId}')" title="انقر لمعاينة إذن التسليم">
-            ${escapeHtml(o.linkedOutId || "-")}
-          </a>
+          <div class="code-copy-wrap">
+            <a href="javascript:void(0)" class="doc-link" onclick="printWarehouseOrderSlip('${safeInvId}')" title="انقر لمعاينة إذن التسليم">
+              ${escapeHtml(o.linkedOutId || "-")}
+            </a>
+            ${o.linkedOutId ? `<button type="button" class="copy-mini-btn" title="نسخ رقم الإذن" onclick="copyTextToClipboard('${safeOutId}', 'رقم الإذن'); event.stopPropagation();">📋</button>` : ""}
+          </div>
         </td>
         <td class="old-code-cell">
           ${escapeHtml(o.invoiceId)}
@@ -578,7 +844,7 @@ function searchStockAdjItems() {
   const matches = [];
   for (let i = 0; i < state.inventory.length; i++) {
     const it  = state.inventory[i];
-    const hay = `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
+    const hay = it._searchHay || `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
     if (tokens.every(t => hay.includes(t))) {
       matches.push(it);
       if (matches.length >= 20) break;
@@ -796,7 +1062,7 @@ function searchPermitItems(kind) {
   const matches = [];
   for (let i = 0; i < state.inventory.length; i++) {
     const it  = state.inventory[i];
-    const hay = `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
+    const hay = it._searchHay || `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
     if (tokens.every(t => hay.includes(t))) {
       matches.push(it);
       if (matches.length >= 25) break;
@@ -1147,9 +1413,6 @@ function populateArchiveFilterDropdowns() {
   const staffSel = document.getElementById("archStaff");
   if (!entSel || !staffSel) return;
 
-  const prevEnt   = entSel.value;
-  const prevStaff = staffSel.value;
-
   const entSet   = new Set(state.entities || []);
   const staffSet = new Set();
   (state.logs || []).forEach(l => {
@@ -1157,10 +1420,19 @@ function populateArchiveFilterDropdowns() {
     if (l.staff)  staffSet.add(l.staff);
   });
 
+  const sortedEnt   = Array.from(entSet).sort((a, b) => a.localeCompare(b, "ar"));
+  const sortedStaff = Array.from(staffSet).sort((a, b) => a.localeCompare(b, "ar"));
+  const sig         = `${sortedEnt.length}|${sortedStaff.length}|${sortedEnt[0] || ""}|${sortedStaff[0] || ""}`;
+  if (sig === _lastArchDropSig) return;
+  _lastArchDropSig = sig;
+
+  const prevEnt   = entSel.value;
+  const prevStaff = staffSel.value;
+
   entSel.innerHTML = `<option value="">كل الجهات</option>` +
-    Array.from(entSet).sort((a, b) => a.localeCompare(b, "ar")).map(e => `<option value="${escapeAttr(e)}">${escapeHtml(e)}</option>`).join("");
+    sortedEnt.map(e => `<option value="${escapeAttr(e)}">${escapeHtml(e)}</option>`).join("");
   staffSel.innerHTML = `<option value="">كل المسؤولين</option>` +
-    Array.from(staffSet).sort((a, b) => a.localeCompare(b, "ar")).map(s => `<option value="${escapeAttr(s)}">${escapeHtml(s)}</option>`).join("");
+    sortedStaff.map(s => `<option value="${escapeAttr(s)}">${escapeHtml(s)}</option>`).join("");
 
   entSel.value   = prevEnt;
   staffSel.value = prevStaff;
@@ -1176,9 +1448,13 @@ function setArchiveViewMode(mode) {
   renderArchive();
 }
 
-function onArchiveFilterChange() {
+function onArchiveFilterChange(immediate) {
   state.archPage = 1;
-  renderArchive();
+  if (immediate === true || typeof debounceUi !== "function") {
+    renderArchive();
+  } else {
+    debounceUi("archFilter", renderArchive, 180);
+  }
 }
 
 function resetArchiveFilters() {
@@ -1301,9 +1577,12 @@ function renderArchive() {
         return `
           <tr style="${p.status === "تم عكسه" ? "opacity:0.65;" : ""}">
             <td class="code-cell">
-              <a href="javascript:void(0)" class="doc-link" onclick="reprintPermitById('${safeId}')" title="انقر لفتح ومعاينة الإذن">
-                ${escapeHtml(p.permitId)}
-              </a>
+              <div class="code-copy-wrap">
+                <a href="javascript:void(0)" class="doc-link" onclick="reprintPermitById('${safeId}')" title="انقر لفتح ومعاينة الإذن">
+                  ${escapeHtml(p.permitId)}
+                </a>
+                <button type="button" class="copy-mini-btn" title="نسخ رقم الإذن" onclick="copyTextToClipboard('${safeId}', 'رقم الإذن'); event.stopPropagation();">📋</button>
+              </div>
               ${isLinkedToInv ? `<div style="font-size:10.5px; color:var(--accent-purple);">مرتبط بفاتورة: ${escapeHtml(p.refPermit)}</div>` : ""}
             </td>
             <td><span class="qty-badge ${typeCls}" style="font-size:11.5px;">${escapeHtml(p.typeLabel)}</span></td>
@@ -1456,7 +1735,9 @@ function openPermitPrintModal(permit) {
   const divisionLabel = resolvePermitDivisionLabel(permit);
 
   state.currentPrintedPermit = Object.assign({}, permit, {
+    type:      displayType,
     typeLabel: displayType,
+    ref:       permit.refPermit || "",
     division:  divisionLabel
   });
 
@@ -1624,8 +1905,21 @@ function exportPermitByIdExcel(permitId) {
   exportPermitObjectToExcel(found, getDefaultShowOldCode());
 }
 
-function renderAnalytics() {
-  if (!state.permissions.canViewAnalytics || typeof Chart === "undefined") return;
+async function renderAnalytics() {
+  if (!state.permissions.canViewAnalytics) return;
+  if (typeof Chart === "undefined") {
+    if (_loadingChartJs || typeof loadVendorLib !== "function") return;
+    _loadingChartJs = true;
+    try {
+      await loadVendorLib("chartjs");
+    } catch (e) {
+      showToast("تعذر تحميل مكتبة الرسوم البيانية؛ يرجى التحقق من الاتصال بالإنترنت.", true);
+      _loadingChartJs = false;
+      return;
+    }
+    _loadingChartJs = false;
+    if (typeof Chart === "undefined") return;
+  }
 
   const days       = Number(document.getElementById("analyticsDaysSelect").value) || 30;
   const refDate    = parseIsoDate(getServerTodayStr());
@@ -1807,7 +2101,7 @@ function renderStagnantReport() {
       return `
         <tr>
           <td class="code-cell">${escapeHtml(it.code)}</td>
-          <td class="old-code-cell">${escapeHtml(it.oldCode)}</td>
+          <td class="old-code-cell">${formatOldCodeCellHtml(it.oldCode)}</td>
           <td style="text-align:center;">${renderDivisionBadge(it.division)}</td>
           <td class="desc-cell">${escapeHtml(truncateText(it.desc, 120))}</td>
           <td style="text-align:center;"><span class="qty-badge qty-low">${it.qty}</span></td>
@@ -1832,6 +2126,7 @@ function changeStagPage(delta) {
 function exportInventoryExcel() {
   const filtered    = getFilteredInventory();
   const today       = getServerTodayStr();
+  const isConDept   = state.permissions && state.permissions.department === "CONSUMPTION";
   const showFinInit = shouldShowFinanceInitialPriceCol();
   const showConCol  = typeof shouldShowInventoryConsumptionCol === "function" && shouldShowInventoryConsumptionCol();
   const cols = [
@@ -1852,11 +2147,13 @@ function exportInventoryExcel() {
   }
 
   exportExcelRTL({
-    fileName:    `MEi_Inventory_${today}.xlsx`,
-    sheetName:   "جرد المخزون",
-    titleBanner: `تقرير جرد المخزون المتاح — مجموعة المحمدين للتجارة والاستيراد والتصدير (${today})`,
-    columns:     cols,
-    rows:        filtered.map(it => {
+    fileName:    isConDept ? `MEi_Nefertity_Consumptions_${today}.xlsx` : `MEi_Inventory_${today}.xlsx`,
+    sheetName:   isConDept ? "أصناف واستهلاكات المفروشات" : "جرد المخزون",
+    titleBanner: isConDept
+      ? `تقرير أصناف واستهلاكات المفروشات (Nefertity) — مجموعة المحمدين (${today})`
+      : `تقرير جرد المخزون المتاح — مجموعة المحمدين للتجارة والاستيراد والتصدير (${today})`,
+    columns: cols,
+    rows: filtered.map(it => {
       const r = { code: it.code, oldCode: it.oldCode, division: it.division || "-", desc: it.desc, qty: it.qty };
       if (state.permissions.canSeeCost) r.costEgp = it.costEgp || 0;
       if (showFinInit) r.initialSalePrice = it.initialSalePrice || 0;

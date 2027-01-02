@@ -62,9 +62,10 @@
       <div class="modal-box">
         <div class="modal-header">
           <h3 class="card-title" style="color:var(--accent-prq);">🏷️ معاينة وحفظ عرض الأسعار</h3>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div class="header-actions">
             <button type="button" class="btn btn-pdf-direct btn-sm" onclick="saveCurrentPriceRequestPdf()">💾 حفظ PDF مباشر</button>
-            <button type="button" class="btn btn-excel btn-sm" id="btnExportPrqExcel" onclick="exportCurrentPriceRequestExcel()">📊 تحميل Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" id="btnExportPrqExcel" data-excel-export="doc" onclick="exportCurrentPriceRequestExcel()">📊 تحميل Excel</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyCurrentDocSummary('prq')" title="نسخ ملخص نصي جاهز للواتساب أو التليجرام">📋 نسخ ملخص</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="triggerCleanPrint('priceReqDocContent')">🖨️ طباعة ورقية</button>
             <button type="button" class="modal-close" onclick="closeModal('priceReqPrintModal')">×</button>
           </div>
@@ -111,7 +112,7 @@
                     <div class="doc-title-wrap">
                       <div class="doc-title-center-box">
                         <div class="permit-doc-type" id="prqPrintTitle">عرض أسعار معتمد</div>
-                        <div class="permit-doc-id" id="prqPrintId">PRQ-2026-12-30-01</div>
+                        <div class="permit-doc-id doc-id-copyable" id="prqPrintId" title="اضغط لنسخ رقم العرض" onclick="copyTextToClipboard(this.textContent)">PRQ-2026-12-30-01</div>
                       </div>
                     </div>
 
@@ -249,9 +250,10 @@
       <div class="modal-box">
         <div class="modal-header">
           <h3 class="card-title">🖨️ معاينة وحفظ الإذن المخزني</h3>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div class="header-actions">
             <button type="button" class="btn btn-pdf-direct btn-sm" onclick="saveCurrentPermitPdf()">💾 حفظ PDF مباشر</button>
-            <button type="button" class="btn btn-excel btn-sm" id="btnExportPermitExcel" onclick="exportCurrentPermitExcel()">📊 تصدير الإذن Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" id="btnExportPermitExcel" data-excel-export="doc" onclick="exportCurrentPermitExcel()">📊 تصدير الإذن Excel</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyCurrentDocSummary('permit')" title="نسخ ملخص نصي جاهز للواتساب أو التليجرام">📋 نسخ ملخص</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="triggerCleanPrint('printDocContent')">🖨️ طباعة ورقية</button>
             <button type="button" class="modal-close" onclick="closeModal('printModal')">×</button>
           </div>
@@ -278,7 +280,7 @@
                     <div class="doc-title-wrap">
                       <div class="doc-title-center-box">
                         <div class="permit-doc-type" id="printTypeLabel">إذن تسليم مخزني</div>
-                        <div class="permit-doc-id" id="printPermitId">DEL-LOC-2026-12-30-1</div>
+                        <div class="permit-doc-id doc-id-copyable" id="printPermitId" title="اضغط لنسخ رقم الإذن" onclick="copyTextToClipboard(this.textContent)">DEL-LOC-2026-12-30-1</div>
                         <div id="printRefWrap" class="doc-linked-permit" style="display:none;">
                           <span>المرجع المرتبط:</span> <span id="printRef" class="serial-ltr"></span>
                         </div>
@@ -400,10 +402,11 @@
       <div class="modal-box">
         <div class="modal-header">
           <h3 class="card-title" style="color:var(--accent-purple);">🧾 معاينة وحفظ الفاتورة الرسمية</h3>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div class="header-actions">
             <button type="button" class="btn btn-pdf-direct btn-sm" onclick="saveCurrentInvoicePdf()">💾 حفظ PDF مباشر</button>
-            <button type="button" class="btn btn-excel btn-sm" id="btnExportSingleInvExcel" onclick="exportCurrentInvoiceExcel()">📊 تصدير الفاتورة Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" id="btnExportSingleInvExcel" data-excel-export="doc" onclick="exportCurrentInvoiceExcel()">📊 تصدير الفاتورة Excel</button>
             <button type="button" class="btn btn-outline btn-sm" id="btnPrintLinkedOutFromInv" style="display:none;" onclick="printLinkedOutFromCurrentInvoice()">📦 نسخة إذن التسليم</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyCurrentDocSummary('invoice')" title="نسخ ملخص نصي جاهز للواتساب أو التليجرام">📋 نسخ ملخص</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="triggerCleanPrint('invoiceDocContent')">🖨️ طباعة ورقية</button>
             <button type="button" class="modal-close" onclick="closeModal('invoicePrintModal')">×</button>
           </div>
@@ -430,7 +433,7 @@
                     <div class="doc-title-wrap">
                       <div class="doc-title-center-box">
                         <div class="permit-doc-type" id="invPrintTitle">فاتورة بيع</div>
-                        <div class="permit-doc-id" id="invPrintId">INV-LOC-2026-12-30-1</div>
+                        <div class="permit-doc-id doc-id-copyable" id="invPrintId" title="اضغط لنسخ رقم الفاتورة" onclick="copyTextToClipboard(this.textContent)">INV-LOC-2026-12-30-1</div>
                         <div id="invPrintLinkedOutBadge" class="doc-linked-permit" style="display:none;"></div>
                       </div>
                     </div>
@@ -572,9 +575,10 @@
       <div class="modal-box modal-xl">
         <div class="modal-header">
           <h3 class="card-title" style="color:var(--accent-con);">🧵 معاينة وحفظ تقرير الاستهلاك</h3>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div class="header-actions">
             <button type="button" class="btn btn-pdf-direct btn-sm" onclick="saveCurrentConReportPdf()">💾 حفظ PDF مباشر</button>
-            <button type="button" class="btn btn-excel btn-sm" onclick="exportCurrentConReportExcel()">📊 تصدير التقرير Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" id="btnExportConReportExcel" data-excel-export="doc" onclick="exportCurrentConReportExcel()">📊 تصدير التقرير Excel</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyCurrentDocSummary('con')" title="نسخ ملخص نصي جاهز للواتساب أو التليجرام">📋 نسخ ملخص</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="triggerCleanPrint('conReportDocContent')">🖨️ طباعة ورقية</button>
             <button type="button" class="modal-close" onclick="closeModal('conReportPrintModal')">×</button>
           </div>
@@ -601,7 +605,7 @@
                     <div class="doc-title-wrap">
                       <div class="doc-title-center-box">
                         <div class="permit-doc-type" id="conPrintTitle">تقرير استهلاك</div>
-                        <div class="permit-doc-id" id="conPrintId">CON-2026-12-31-01</div>
+                        <div class="permit-doc-id doc-id-copyable" id="conPrintId" title="اضغط لنسخ رقم التقرير" onclick="copyTextToClipboard(this.textContent)">CON-2026-12-31-01</div>
                       </div>
                     </div>
 

@@ -62,11 +62,9 @@ function renderSplitTableItems(mainTbodyId, lastTbodyId, rowsHtmlArr) {
   }
 }
 
-function renderSafeQRCode(containerId) {
-  const qrBox = document.getElementById(containerId);
+function mountQrImageToBox(qrBox, dataUrl) {
   if (!qrBox) return;
   qrBox.innerHTML = "";
-  const dataUrl = getOfficialQrDataUrl();
   if (dataUrl) {
     const img  = document.createElement("img");
     img.src    = dataUrl;
@@ -76,6 +74,24 @@ function renderSafeQRCode(containerId) {
     qrBox.appendChild(img);
   } else {
     qrBox.innerHTML = `<div style="width:62px; height:62px; display:flex; align-items:center; justify-content:center; font-size:10px; color:#64748b; text-align:center;">MEi<br>QR</div>`;
+  }
+}
+
+function renderSafeQRCode(containerId) {
+  const qrBox = document.getElementById(containerId);
+  if (!qrBox) return;
+  const dataUrl = getOfficialQrDataUrl();
+  if (dataUrl) {
+    mountQrImageToBox(qrBox, dataUrl);
+    return;
+  }
+  mountQrImageToBox(qrBox, null);
+  if (typeof loadVendorLib === "function") {
+    loadVendorLib("qrcode").then(() => {
+      const boxNow = document.getElementById(containerId);
+      const urlNow = getOfficialQrDataUrl();
+      if (boxNow && urlNow) mountQrImageToBox(boxNow, urlNow);
+    }).catch(() => {});
   }
 }
 
@@ -135,6 +151,9 @@ async function getLogoImageElement() {
 
 async function getQrImageElement() {
   if (state.cachedQrImg) return state.cachedQrImg;
+  if (typeof QRCode === "undefined" && typeof loadVendorLib === "function") {
+    try { await loadVendorLib("qrcode"); } catch (e) {}
+  }
   const url = getOfficialQrDataUrl();
   if (!url) return null;
   const img = await loadImageElement(url);
@@ -378,14 +397,18 @@ function wrapCanvasTextLines(ctx, text, maxWidth) {
 }
 
 async function generateOfficialDocPdf(docOpts) {
-  const JsPDFCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
-  if (!JsPDFCtor) {
-    showToast("مكتبة توليد PDF غير محملة؛ يرجى تحديث الصفحة أو استخدام الطباعة الورقية.", true);
-    return;
-  }
-
   startSteppedLoader("pdf");
   try {
+    if (typeof loadVendorLib === "function") {
+      await loadVendorLib("jspdf");
+    }
+    const JsPDFCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+    if (!JsPDFCtor) {
+      stopSteppedLoader();
+      showToast("مكتبة توليد PDF غير محملة؛ يرجى التحقق من الاتصال بالإنترنت أو استخدام الطباعة الورقية.", true);
+      return;
+    }
+
     if (document.fonts && document.fonts.ready) {
       try {
         await Promise.all([
@@ -1140,8 +1163,8 @@ window.addEventListener("afterprint", () => {
 });
 
 async function exportExcelRTL({ fileName, sheetName, columns, rows, titleBanner, metaLines, summaryRow }) {
-  if (typeof ExcelJS === "undefined") {
-    showToast("مكتبة تصدير الإكسيل غير محملة حالياً، يرجى التحقق من الاتصال بالإنترنت.", true);
+  if (typeof canExportExcelBulk === "function" && !canExportExcelBulk()) {
+    showToast("صلاحية تصدير الجرد والتقارير الجماعية Excel موقوفة حالياً من مسؤول النظام.", true);
     return;
   }
   if (!rows || rows.length === 0) {
@@ -1151,6 +1174,14 @@ async function exportExcelRTL({ fileName, sheetName, columns, rows, titleBanner,
 
   startSteppedLoader("excel");
   try {
+    if (typeof loadVendorLib === "function") {
+      await loadVendorLib("exceljs");
+    }
+    if (typeof ExcelJS === "undefined") {
+      showToast("مكتبة تصدير الإكسيل غير محملة حالياً، يرجى التحقق من الاتصال بالإنترنت.", true);
+      return;
+    }
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "MEi Group - مجموعة المحمدين للتجارة والاستيراد والتصدير";
     const sheet = workbook.addWorksheet(sheetName, { views: [{ rightToLeft: true }] });
@@ -1278,8 +1309,8 @@ async function exportExcelRTL({ fileName, sheetName, columns, rows, titleBanner,
 }
 
 async function exportOfficialDocExcel(docOpts) {
-  if (typeof ExcelJS === "undefined") {
-    showToast("مكتبة تصدير الإكسيل غير محملة حالياً، يرجى التحقق من الاتصال بالإنترنت.", true);
+  if (typeof canExportExcelDocs === "function" && !canExportExcelDocs()) {
+    showToast("صلاحية تصدير المستندات الفردية Excel موقوفة حالياً من مسؤول النظام.", true);
     return;
   }
   if (!docOpts || !Array.isArray(docOpts.rows) || docOpts.rows.length === 0) {
@@ -1289,6 +1320,14 @@ async function exportOfficialDocExcel(docOpts) {
 
   startSteppedLoader("excel");
   try {
+    if (typeof loadVendorLib === "function") {
+      await loadVendorLib("exceljs");
+    }
+    if (typeof ExcelJS === "undefined") {
+      showToast("مكتبة تصدير الإكسيل غير محملة حالياً، يرجى التحقق من الاتصال بالإنترنت.", true);
+      return;
+    }
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "MEi Group - مجموعة المحمدين للتجارة والاستيراد والتصدير";
     const sheet = workbook.addWorksheet(docOpts.sheetName || "المستند الرسمي", {
@@ -1616,6 +1655,95 @@ async function exportOfficialDocExcel(docOpts) {
   } finally {
     stopSteppedLoader();
   }
+}
+
+function copyCurrentDocSummary(kind) {
+  let lines = [];
+  let label = "ملخص المستند";
+
+  if (kind === "invoice" && state.currentPrintedInvoice) {
+    const inv   = state.currentPrintedInvoice;
+    const items = inv.items || [];
+    const totalQty = items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
+    const sym   = inv.currency === "USD" ? "$" : "EGP";
+    const total = inv.currency === "USD"
+      ? `$${formatMoney(inv.finalTotal)}`
+      : `${formatMoney(inv.finalTotal)} EGP`;
+    const lc    = typeof getInvoiceLifecycle === "function" ? getInvoiceLifecycle(inv).label : (inv.status || "-");
+    label = `ملخص الفاتورة (${inv.invoiceId})`;
+    lines = [
+      `🧾 *فاتورة بيع — MEi Group*`,
+      `• رقم الفاتورة: ${inv.invoiceId}`,
+      inv.linkedOutId && inv.linkedOutId !== "-" ? `• إذن التسليم المرتبط: ${inv.linkedOutId}` : "",
+      `• التصنيف / القطاع: ${inv.invoiceType || "محلي"} | ${inv.division || "-"}`,
+      `• العميل / الجهة: ${inv.customer || "-"}`,
+      `• التاريخ والوقت: ${formatDateTime12h(inv.date, inv.time)}`,
+      `• الأصناف / القطع: ${items.length} صنف / ${roundQty(totalQty)} قطعة`,
+      `• الإجمالي النهائي: ${total} (${sym})`,
+      `• الحالة العامة: ${lc}`,
+      `• المخازن: ${inv.warehouseStatus || "غير موجه"} | المالية: ${inv.financeStatus || "غير موجه"}`,
+      inv.issuer ? `• مُصدر الفاتورة: ${inv.issuer}` : ""
+    ];
+  } else if (kind === "permit" && state.currentPrintedPermit) {
+    const p     = state.currentPrintedPermit;
+    const items = p.items || [];
+    const totalQty = items.reduce((s, it) => s + Math.abs(Number(it.qty) || 0), 0);
+    label = `ملخص الإذن (${p.permitId})`;
+    lines = [
+      `📦 *${p.type || "إذن مخزني"} — MEi Group*`,
+      `• رقم الإذن: ${p.permitId}`,
+      p.ref && p.ref !== "-" ? `• المرجع المرتبط: ${p.ref}` : "",
+      `• القطاع: ${p.division || "-"}`,
+      `• الجهة / العميل: ${p.entity || "-"}`,
+      `• مسؤول المخازن: ${p.staff || "-"}`,
+      `• التاريخ والوقت: ${formatDateTime12h(p.date, p.time)}`,
+      `• الأصناف / القطع: ${items.length} صنف / ${roundQty(totalQty)} قطعة`,
+      `• الحالة: ${p.status || "معتمد"}`
+    ];
+  } else if (kind === "prq" && state.currentPrintedPriceReq) {
+    const prq   = state.currentPrintedPriceReq;
+    const items = prq.items || [];
+    const totalQty = items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
+    const totalVal = items.reduce((s, it) => s + (Number(it.lineTotal) || 0), 0);
+    const totalStr = prq.currency === "USD"
+      ? `$${formatMoney(roundMoney(totalVal))}`
+      : `${formatMoney(roundMoney(totalVal))} EGP`;
+    const valDays = Number(prq.validityDays) || 0;
+    label = `ملخص عرض الأسعار (${prq.requestId})`;
+    lines = [
+      `🏷️ *عرض أسعار — MEi Group*`,
+      `• رقم العرض: ${prq.requestId}`,
+      `• القطاع: ${prq.division || "-"}`,
+      `• العميل / الجهة: ${prq.customer || "-"}`,
+      `• التاريخ والوقت: ${formatDateTime12h(prq.date, prq.time)}`,
+      `• العملة: ${prq.currency || "EGP"}${valDays > 0 ? ` | الصلاحية: ${valDays} يوم` : ""}`,
+      `• الأصناف / القطع: ${items.length} صنف / ${roundQty(totalQty)} قطعة`,
+      prq.status === "تم التسعير" ? `• الإجمالي النهائي: ${totalStr}` : "",
+      `• الحالة: ${prq.status || "بانتظار التسعير"}${prq.pricedBy ? ` (بواسطة: ${prq.pricedBy})` : ""}`
+    ];
+  } else if (kind === "con" && state.currentPrintedConReport) {
+    const con   = state.currentPrintedConReport;
+    const items = con.items || [];
+    label = `ملخص تقرير الاستهلاك (${con.requestId})`;
+    lines = [
+      `🧵 *تقرير استهلاك مفروشات — MEi Group*`,
+      `• رقم التقرير: ${con.requestId}`,
+      `• القطاع: ${con.division || "Nefertity"}`,
+      `• مقدم الطلب: ${con.requester || "-"}`,
+      con.officer ? `• مسؤول الاستهلاكات: ${con.officer}` : "",
+      `• توقيت الطلب: ${formatDateTime12h(con.date, con.time)}`,
+      con.completedAt ? `• توقيت الاعتماد: ${formatStamp12h(con.completedAt)}` : "",
+      `• عدد المنتجات: ${items.length} منتج`,
+      `• الحالة: ${con.status || "-"}`
+    ];
+  }
+
+  const finalTxt = lines.filter(Boolean).join("\n");
+  if (!finalTxt) {
+    showToast("لا يوجد مستند مفتوح حالياً لنسخ ملخصه.", true);
+    return;
+  }
+  copyTextToClipboard(finalTxt, label);
 }
 
 function tafqeetArabic(amount, currency) {

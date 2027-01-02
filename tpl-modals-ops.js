@@ -73,7 +73,74 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="adminSettingsModal" onclick="if(event.target===this) closeModal('adminSettingsModal')">
+    <div class="modal-overlay" id="centralAuditModal" onclick="if(event.target===this) closeModal('centralAuditModal')">
+      <div class="modal-box modal-xl">
+        <div class="modal-header">
+          <h3 class="card-title" style="color:var(--primary-blue);">🛡️ سجل التدقيق والعمليات المركزي — مسؤول النظام</h3>
+          <div class="header-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="btnLoadOlderAuditModal" style="display:none;" onclick="loadOlderHistoryData()">📥 تحميل السجل الأقدم</button>
+            <button type="button" class="btn btn-excel btn-sm" data-excel-export="bulk" onclick="exportCentralAuditExcel()">📊 تصدير سجل التدقيق Excel</button>
+            <button type="button" class="modal-close" onclick="closeModal('centralAuditModal')">×</button>
+          </div>
+        </div>
+
+        <div class="top-search-bar">
+          <span class="top-search-icon">🔍</span>
+          <input type="text" class="top-search-input" id="centralAuditSearch" placeholder="ابحث برقم المستند، المرجع، العملية، اسم الموظف، الحالة، أو الملاحظات..." oninput="onCentralAuditFilterChange()">
+        </div>
+
+        <div class="filters-grid">
+          <div class="form-group">
+            <label for="centralAuditUser">المستخدم:</label>
+            <select id="centralAuditUser" onchange="renderCentralAuditTable()">
+              <option value="">جميع المستخدمين</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="centralAuditDiv">القطاع:</label>
+            <select id="centralAuditDiv" onchange="renderCentralAuditTable()">
+              <option value="">الكل</option>
+              <option value="Nefertity">Nefertity</option>
+              <option value="MEi">MEi</option>
+              <option value="مشترك">مشترك</option>
+              <option value="ALL">عام (النظام)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="centralAuditDateFrom">من تاريخ:</label>
+            <input type="date" id="centralAuditDateFrom" onchange="renderCentralAuditTable()">
+          </div>
+          <div class="form-group">
+            <label for="centralAuditDateTo">إلى تاريخ:</label>
+            <input type="date" id="centralAuditDateTo" onchange="renderCentralAuditTable()">
+          </div>
+          <div class="form-group" style="display:flex; align-items:flex-end;">
+            <button type="button" class="btn btn-outline btn-block" onclick="resetCentralAuditFilters()">🔄 مسح الفلاتر</button>
+          </div>
+        </div>
+
+        <div style="margin-bottom:10px; font-size:13px; color:var(--text-muted); font-weight:700;" id="centralAuditSummary">إجمالي العمليات: 0</div>
+
+        <div class="table-wrap" style="max-height:54vh; overflow-y:auto;">
+          <table class="table-compact">
+            <thead>
+              <tr>
+                <th>التاريخ والوقت</th>
+                <th>المستند / المرجع</th>
+                <th style="text-align:center;">القطاع</th>
+                <th>العملية</th>
+                <th style="text-align:center;">الحالة</th>
+                <th>المستخدم والدور</th>
+                <th>الملاحظات</th>
+              </tr>
+            </thead>
+            <tbody id="centralAuditBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="adminSettingsModal">
       <div class="modal-box modal-md">
         <div class="modal-header">
           <h3 class="card-title" style="color:var(--primary-blue);">⚙️ لوحة تحكم وصلاحيات المنظومة — مسؤول النظام</h3>
@@ -180,6 +247,117 @@
           </div>
         </div>
 
+        <div class="admin-section-box">
+          <div class="admin-section-head-row">
+            <div class="admin-section-title" style="margin:0;">📊 5. التحكم في صلاحية تصدير ملفات Excel حسب الوظيفة</div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-success btn-xs" onclick="setAllExcelExportPermissions(true)">✅ تفعيل الكل</button>
+              <button type="button" class="btn btn-danger btn-xs" onclick="setAllExcelExportPermissions(false)">⛔ إيقاف الكل</button>
+            </div>
+          </div>
+          <div style="font-size:12px; color:var(--text-muted); margin-bottom:10px; line-height:1.55;">
+            يمكنك التحكم بشكل مستقل لكل وظيفة بين <strong>تصدير المستندات الفردية</strong> (إذن / فاتورة / عرض سعر / تقرير) و<strong>التقارير الجماعية</strong> (الجرد / النواقص / الأرشيف / السجلات) دون التأثير على PDF أو الطباعة. مسؤول النظام يحتفظ بالصلاحية دائماً.
+          </div>
+
+          <div class="excel-perms-grid">
+            <div class="excel-perm-card">
+              <div class="excel-perm-card-title">📦 إدارة المخازن</div>
+              <div class="excel-perm-row">
+                <div>
+                  <div class="excel-perm-lbl">المستندات الفردية</div>
+                  <div class="excel-perm-sub">أذونات التسليم والإضافة والمرتجع</div>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="chkExcelWarehouseDocs" checked>
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="excel-perm-row">
+                <div>
+                  <div class="excel-perm-lbl">الجرد والتقارير الجماعية</div>
+                  <div class="excel-perm-sub">الجرد الكامل، النواقص، سجل الأرشيف</div>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="chkExcelWarehouseBulk" checked>
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="excel-perm-card">
+              <div class="excel-perm-card-title">🧾 إدارة المبيعات</div>
+              <div class="excel-perm-row">
+                <div>
+                  <div class="excel-perm-lbl">المستندات الفردية</div>
+                  <div class="excel-perm-sub">الفواتير وعروض الأسعار الفردية</div>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="chkExcelSalesDocs" checked>
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="excel-perm-row">
+                <div>
+                  <div class="excel-perm-lbl">الجرد والتقارير الجماعية</div>
+                  <div class="excel-perm-sub">الجرد، النواقص، سجل الفواتير والعروض</div>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="chkExcelSalesBulk" checked>
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="excel-perm-card">
+              <div class="excel-perm-card-title">💼 الإدارة المالية</div>
+              <div class="excel-perm-row">
+                <div>
+                  <div class="excel-perm-lbl">المستندات الفردية</div>
+                  <div class="excel-perm-sub">الفواتير وعروض الأسعار الفردية</div>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="chkExcelFinanceDocs" checked>
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="excel-perm-row">
+                <div>
+                  <div class="excel-perm-lbl">الجرد والتقارير الجماعية</div>
+                  <div class="excel-perm-sub">الجرد، فواتير إجمالي وتفصيلي</div>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="chkExcelFinanceBulk" checked>
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="excel-perm-card">
+              <div class="excel-perm-card-title">🧵 مسؤول إستهلاكات المفروشات</div>
+              <div class="excel-perm-row">
+                <div>
+                  <div class="excel-perm-lbl">المستندات الفردية</div>
+                  <div class="excel-perm-sub">تقارير الاستهلاك المعتمدة</div>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="chkExcelConsumptionDocs" checked>
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="excel-perm-row">
+                <div>
+                  <div class="excel-perm-lbl">الجرد والتقارير الجماعية</div>
+                  <div class="excel-perm-sub">جدول أصناف واستهلاكات المفروشات</div>
+                </div>
+                <label class="switch switch-sm">
+                  <input type="checkbox" id="chkExcelConsumptionBulk" checked>
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div style="display:flex; gap:10px; justify-content:flex-end;">
           <button type="button" class="btn btn-outline" onclick="closeModal('adminSettingsModal')">إلغاء</button>
           <button type="button" class="btn btn-primary" id="btnSaveAdminSettings" onclick="saveAdminSettings()">✅ حفظ وتطبيق الإعدادات</button>
@@ -271,7 +449,7 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="bulkAddModal" onclick="if(event.target===this) closeModal('bulkAddModal')">
+    <div class="modal-overlay" id="bulkAddModal" data-dirty-guard="1">
       <div class="modal-box modal-md">
         <div class="modal-header">
           <h3 class="card-title" id="bulkAddTitle">📥 إضافة مجموعة أكواد دفعة واحدة</h3>
@@ -307,7 +485,7 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="stockAdjModal" onclick="if(event.target===this) closeModal('stockAdjModal')">
+    <div class="modal-overlay" id="stockAdjModal" data-dirty-guard="1">
       <div class="modal-box modal-sm">
         <div class="modal-header">
           <h3 class="card-title">⚖️ تنفيذ تسوية جردية (عجز / زيادة / تالف)</h3>
@@ -387,7 +565,7 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="whDecisionModal" onclick="if(event.target===this) closeModal('whDecisionModal')">
+    <div class="modal-overlay" id="whDecisionModal" data-dirty-guard="1">
       <div class="modal-box modal-md">
         <div class="modal-header">
           <h3 class="card-title" style="color:var(--primary-red);">📦 مراجعة واعتماد التسليم بالمخازن</h3>
@@ -421,7 +599,7 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="finDecisionModal" onclick="if(event.target===this) closeModal('finDecisionModal')">
+    <div class="modal-overlay" id="finDecisionModal" data-dirty-guard="1">
       <div class="modal-box modal-md">
         <div class="modal-header">
           <h3 class="card-title" style="color:var(--accent-teal);">💼 مراجعة وتسجيل الفاتورة — الإدارة المالية</h3>
@@ -460,7 +638,7 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="finCollectionModal" onclick="if(event.target===this) closeModal('finCollectionModal')">
+    <div class="modal-overlay" id="finCollectionModal" data-dirty-guard="1">
       <div class="modal-box modal-sm">
         <div class="modal-header">
           <h3 class="card-title" style="color:var(--accent-teal);">💳 متابعة التحصيل والسداد</h3>
@@ -518,7 +696,7 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="salesPrqPricingModal" onclick="if(event.target===this) closeModal('salesPrqPricingModal')">
+    <div class="modal-overlay" id="salesPrqPricingModal" data-dirty-guard="1">
       <div class="modal-box modal-xl">
         <div class="modal-header">
           <h3 class="card-title" style="color:var(--accent-prq);">🏷️ تسعير واعتماد عرض الأسعار</h3>
@@ -768,11 +946,14 @@
       </div>
     </div>
 
-    <div class="modal-overlay" id="conEntryModal" onclick="if(event.target===this) closeModal('conEntryModal')">
+    <div class="modal-overlay" id="conEntryModal" data-dirty-guard="1">
       <div class="modal-box modal-xl">
         <div class="modal-header">
-          <h3 class="card-title" id="conEntryTitle" style="color:var(--accent-con);">🧵 تحديد استهلاكات القماش والفايبر</h3>
-          <button type="button" class="modal-close" onclick="closeModal('conEntryModal')">×</button>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <h3 class="card-title" id="conEntryTitle" style="color:var(--accent-con);">🧵 تحديد استهلاكات القماش والفايبر</h3>
+            <span id="conEntryDraftBadge" class="draft-badge" style="display:none;">💾 مسودة محلية محفوظة تلقائياً</span>
+          </div>
+          <button type="button" class="modal-close" onclick="closeConEntryModal()">×</button>
         </div>
 
         <div id="conEntryAlert" class="alert-box alert-error"></div>
@@ -790,7 +971,7 @@
 
         <div class="con-entry-toolbar">
           <div style="flex:1; min-width:220px;">
-            <input type="text" id="conEntrySearch" placeholder="🔍 بحث سريع داخل الطلب بالكود الجديد أو القديم أو الوصف..." oninput="renderConEntryCards()">
+            <input type="text" id="conEntrySearch" placeholder="🔍 بحث سريع داخل الطلب بالكود الجديد أو القديم أو الوصف..." oninput="onConEntrySearchInput()">
           </div>
           <button type="button" class="btn btn-success btn-sm" id="btnApplyAllExactEntry" style="display:none;" disabled onclick="applyAllExactConSuggestions('entry')">⚡ تطبيق التطابقات التامة 100%</button>
           <div class="filter-pills" id="conEntryFilterBar">
@@ -804,11 +985,11 @@
 
         <div class="form-group">
           <label for="conEntryOfficerNotes">ملاحظات عامة على تقرير الاستهلاك (كل سطر يُرقّم تلقائياً):</label>
-          <textarea id="conEntryOfficerNotes" rows="2" placeholder="أضف أي ملاحظات عامة على التقرير..."></textarea>
+          <textarea id="conEntryOfficerNotes" rows="2" placeholder="أضف أي ملاحظات عامة على التقرير..." oninput="onConEntryOfficerNotesInput()"></textarea>
         </div>
 
         <div style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;">
-          <button type="button" class="btn btn-outline" onclick="closeModal('conEntryModal')">إغلاق</button>
+          <button type="button" class="btn btn-outline" onclick="closeConEntryModal()">إغلاق</button>
           <button type="button" class="btn btn-primary" id="btnSaveConDraft" onclick="submitConEntry('draft')">💾 حفظ التقدم مؤقتاً</button>
           <button type="button" class="btn btn-con" id="btnSubmitConComplete" onclick="submitConEntry('complete')">✅ إرسال واعتماد تقرير الاستهلاك</button>
         </div>

@@ -170,13 +170,13 @@
           <h2 class="card-title">📑 سجل الفواتير ومتابعة التسليم والتسجيل المالي</h2>
           <div class="header-actions">
             <span id="invListSummaryText" style="font-size:13px; color:var(--text-muted); font-weight:700;"></span>
-            <button type="button" class="btn btn-excel btn-sm" onclick="exportAllInvoicesSummaryExcel()">📊 تصدير سجل الفواتير Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" data-excel-export="bulk" onclick="exportAllInvoicesSummaryExcel()">📊 تصدير سجل الفواتير Excel</button>
           </div>
         </div>
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="invListSearch" placeholder="ابحث برقم الفاتورة، رقم إذن التسليم، اسم العميل، كود المنتج، أو الوصف..." oninput="renderInvoicesList()">
+          <input type="text" class="top-search-input" id="invListSearch" placeholder="ابحث برقم الفاتورة، رقم إذن التسليم، اسم العميل، كود المنتج، أو الوصف..." oninput="debounceUi('invList', renderInvoicesList)">
         </div>
 
         <div class="filters-grid">
@@ -268,7 +268,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="salesReqsSearch" placeholder="ابحث برقم الطلب أو إذن التسليم، الجهة، مقدم الطلب، كود المنتج، أو الوصف..." oninput="renderSalesBillingRequests()">
+          <input type="text" class="top-search-input" id="salesReqsSearch" placeholder="ابحث برقم الطلب أو إذن التسليم، الجهة، مقدم الطلب، كود المنتج، أو الوصف..." oninput="debounceUi('salesReqs', renderSalesBillingRequests)">
         </div>
 
         <div class="filters-grid">
@@ -321,7 +321,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="salesPrqIncSearch" placeholder="ابحث برقم الطلب (PRQ)، اسم الجهة، مقدم الطلب، كود المنتج، أو الوصف..." oninput="renderSalesPrqIncoming()">
+          <input type="text" class="top-search-input" id="salesPrqIncSearch" placeholder="ابحث برقم الطلب (PRQ)، اسم الجهة، مقدم الطلب، كود المنتج، أو الوصف..." oninput="debounceUi('salesPrqInc', renderSalesPrqIncoming)">
         </div>
 
         <div class="filters-grid" id="salesPrqIncDivWrap" style="display:none;">
@@ -366,7 +366,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="salesPrqSearch" placeholder="ابحث برقم عرض الأسعار (PRQ)، اسم الجهة، مقدم الطلب، المسعّر، كود المنتج، أو الوصف..." oninput="renderSalesPriceRequests()">
+          <input type="text" class="top-search-input" id="salesPrqSearch" placeholder="ابحث برقم عرض الأسعار (PRQ)، اسم الجهة، مقدم الطلب، المسعّر، كود المنتج، أو الوصف..." oninput="debounceUi('salesPrq', renderSalesPriceRequests)">
         </div>
 
         <div class="filters-grid">
@@ -427,7 +427,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="finIncSearch" placeholder="ابحث برقم الفاتورة، رقم إذن التسليم، العميل، المُصدر، كود المنتج، أو الوصف..." oninput="renderFinanceIncoming()">
+          <input type="text" class="top-search-input" id="finIncSearch" placeholder="ابحث برقم الفاتورة، رقم إذن التسليم، العميل، المُصدر، كود المنتج، أو الوصف..." oninput="debounceUi('finInc', renderFinanceIncoming)">
         </div>
 
         <div class="filters-grid">
@@ -508,8 +508,8 @@
           <h2 class="card-title" style="color:var(--accent-teal);">📑 سجل طلبات الفوترة — متابعة التسجيل والتحصيل والمطابقة</h2>
           <div class="header-actions">
             <span id="finSummaryText" style="font-size:13px; color:var(--text-muted); font-weight:700;"></span>
-            <button type="button" class="btn btn-teal btn-sm" onclick="exportFinanceDetailedItemsExcel()">📋 تصدير تفصيلي بالأصناف Excel</button>
-            <button type="button" class="btn btn-excel btn-sm" onclick="exportFinanceInvoicesExcel()">📊 تصدير سجل الإدارة المالية Excel</button>
+            <button type="button" class="btn btn-teal btn-sm" data-excel-export="bulk" onclick="exportFinanceDetailedItemsExcel()">📋 تصدير تفصيلي بالأصناف Excel</button>
+            <button type="button" class="btn btn-excel btn-sm" data-excel-export="bulk" onclick="exportFinanceInvoicesExcel()">📊 تصدير سجل الإدارة المالية Excel</button>
           </div>
         </div>
 
@@ -549,7 +549,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="finSearch" placeholder="ابحث برقم الفاتورة، رقم القيد المحاسبي، رقم إذن التسليم، العميل، كود المنتج، أو الملاحظات..." oninput="renderFinancePortal()">
+          <input type="text" class="top-search-input" id="finSearch" placeholder="ابحث برقم الفاتورة، رقم القيد المحاسبي، رقم إذن التسليم، العميل، كود المنتج، أو الملاحظات..." oninput="debounceUi('finPortal', renderFinancePortal)">
         </div>
 
         <div class="filters-grid">
@@ -759,7 +759,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="breqListSearch" placeholder="ابحث برقم الطلب (BREQ)، العميل، رقم الفاتورة الصادرة، أو كود المنتج..." oninput="renderFinBillingRequestsList()">
+          <input type="text" class="top-search-input" id="breqListSearch" placeholder="ابحث برقم الطلب (BREQ)، العميل، رقم الفاتورة الصادرة، أو كود المنتج..." oninput="debounceUi('breqList', renderFinBillingRequestsList)">
         </div>
 
         <div class="filters-grid">
@@ -987,7 +987,7 @@
 
         <div class="top-search-bar">
           <span class="top-search-icon">🔍</span>
-          <input type="text" class="top-search-input" id="prqListSearch" placeholder="ابحث برقم عرض الأسعار (PRQ)، اسم الجهة، المسعّر، كود المنتج، أو الوصف..." oninput="renderPriceRequestsList()">
+          <input type="text" class="top-search-input" id="prqListSearch" placeholder="ابحث برقم عرض الأسعار (PRQ)، اسم الجهة، المسعّر، كود المنتج، أو الوصف..." oninput="debounceUi('prqList', renderPriceRequestsList)">
         </div>
 
         <div class="filters-grid">

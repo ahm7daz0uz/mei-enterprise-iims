@@ -1,4 +1,5 @@
-const _conSuggestionsCache = { entry: new Map(), send: new Map() };
+const _conSuggestionsCache   = { entry: new Map(), send: new Map() };
+const CON_ENTRY_DRAFT_PREFIX = "MEI_IMS_CON_ENTRY_DRAFT_V732_";
 
 function normalizeConFiberName(name) {
   if (typeof normalizeFiberLabelClient === "function") {
@@ -40,6 +41,79 @@ function renderConSearchStatusPill(code) {
   return hasSavedConsumptionForCode(code)
     ? `<span class="con-status-pill has-con">✅ له استهلاك</span>`
     : `<span class="con-status-pill no-con">⏳ بدون استهلاك</span>`;
+}
+
+function getConEntryDraftKey(requestId) {
+  return CON_ENTRY_DRAFT_PREFIX + (requestId || "");
+}
+
+function setConEntryDraftBadgeVisible(visible) {
+  const badge = document.getElementById("conEntryDraftBadge");
+  if (badge) badge.style.display = visible ? "inline-flex" : "none";
+}
+
+function saveConEntryLocalDraft() {
+  const ctx = state.activeConEntry;
+  if (!ctx || !ctx.isEditable || !ctx.requestId) return;
+  try {
+    const payload = {
+      savedAt:      Date.now(),
+      officerNotes: ctx.officerNotes || "",
+      items:        (ctx.items || []).map(it => ({
+        code:        it.code,
+        officerNote: it.officerNote || "",
+        fabrics:     Array.isArray(it.fabrics) ? it.fabrics : [],
+        fibers:      Array.isArray(it.fibers)  ? it.fibers  : []
+      }))
+    };
+    localStorage.setItem(getConEntryDraftKey(ctx.requestId), JSON.stringify(payload));
+    state.hasUnsavedConEntry = true;
+    setConEntryDraftBadgeVisible(true);
+  } catch (e) {}
+}
+
+function loadConEntryLocalDraft(requestId) {
+  if (!requestId) return null;
+  try {
+    const raw = localStorage.getItem(getConEntryDraftKey(requestId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.items)) return parsed;
+  } catch (e) {}
+  return null;
+}
+
+function clearConEntryLocalDraft(requestId) {
+  if (requestId) {
+    try { localStorage.removeItem(getConEntryDraftKey(requestId)); } catch (e) {}
+  }
+  state.hasUnsavedConEntry = false;
+  setConEntryDraftBadgeVisible(false);
+}
+
+function closeConEntryModal() {
+  const ctx = state.activeConEntry;
+  if (state.hasUnsavedConEntry && ctx && ctx.isEditable) {
+    const ok = confirm("لديك تعديلات محلية لم تُحفظ على الخادم بعد (مسودتك محفوظة تلقائياً على هذا الجهاز ويمكنك استكمالها لاحقاً).\nهل تريد إغلاق النافذة الآن؟");
+    if (!ok) return;
+  }
+  state.hasUnsavedConEntry = false;
+  closeModal("conEntryModal");
+}
+
+function onConEntrySearchInput() {
+  if (typeof debounceUi === "function") {
+    debounceUi("conEntrySearch", renderConEntryCards, 160);
+  } else {
+    renderConEntryCards();
+  }
+}
+
+function onConEntryOfficerNotesInput() {
+  const ctx = state.activeConEntry;
+  if (!ctx || !ctx.isEditable) return;
+  ctx.officerNotes = document.getElementById("conEntryOfficerNotes")?.value || "";
+  saveConEntryLocalDraft();
 }
 
 function saveConDraftField() {
@@ -95,7 +169,7 @@ function searchConItems() {
 
   for (let i = 0; i < list.length; i++) {
     const it  = list[i];
-    const hay = `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
+    const hay = it._searchHay || `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
     if (tokens.every(t => hay.includes(t))) {
       matches.push(it);
       if (matches.length >= 25) break;
@@ -523,9 +597,12 @@ function renderConAdminList() {
     return `
       <tr>
         <td class="code-cell">
-          <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="${isDone ? `openConReportPrintModalById('${safeId}')` : `openConEntryModal('${safeId}')`}">
-            ${escapeHtml(con.requestId)}
-          </a>
+          <div class="code-copy-wrap">
+            <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="${isDone ? `openConReportPrintModalById('${safeId}')` : `openConEntryModal('${safeId}')`}">
+              ${escapeHtml(con.requestId)}
+            </a>
+            <button type="button" class="copy-mini-btn" title="نسخ رقم الطلب" onclick="copyTextToClipboard('${safeId}', 'رقم الطلب'); event.stopPropagation();">📋</button>
+          </div>
         </td>
         <td style="white-space:nowrap;">${escapeHtml(formatDateTime12h(con.date, con.time))}</td>
         <td>
@@ -584,7 +661,10 @@ function renderConIncoming() {
     return `
       <tr>
         <td class="code-cell">
-          <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="openConEntryModal('${safeId}')">${escapeHtml(con.requestId)}</a>
+          <div class="code-copy-wrap">
+            <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="openConEntryModal('${safeId}')">${escapeHtml(con.requestId)}</a>
+            <button type="button" class="copy-mini-btn" title="نسخ رقم الطلب" onclick="copyTextToClipboard('${safeId}', 'رقم الطلب'); event.stopPropagation();">📋</button>
+          </div>
         </td>
         <td style="white-space:nowrap;">${escapeHtml(formatDateTime12h(con.date, con.time))}</td>
         <td>
@@ -645,7 +725,10 @@ function renderConReports() {
     return `
       <tr>
         <td class="code-cell">
-          <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="openConReportPrintModalById('${safeId}')">${escapeHtml(con.requestId)}</a>
+          <div class="code-copy-wrap">
+            <a href="javascript:void(0)" class="doc-link serial-ltr" onclick="openConReportPrintModalById('${safeId}')">${escapeHtml(con.requestId)}</a>
+            <button type="button" class="copy-mini-btn" title="نسخ رقم التقرير" onclick="copyTextToClipboard('${safeId}', 'رقم التقرير'); event.stopPropagation();">📋</button>
+          </div>
         </td>
         <td style="white-space:nowrap;">${escapeHtml(formatDateTime12h(con.date, con.time))}</td>
         <td>${escapeHtml(con.requester)}</td>
@@ -844,6 +927,7 @@ function applyAllExactConSuggestions(mode) {
     saveConSendDraftToStorage();
     renderConSendView();
   } else {
+    if (appliedTotal > 0) saveConEntryLocalDraft();
     renderConEntryCards();
   }
 
@@ -977,6 +1061,7 @@ function applyConSuggestion(mode, itemIdx, suggIdx) {
     saveConSendDraftToStorage();
     renderConSendView();
   } else {
+    saveConEntryLocalDraft();
     renderConEntryCards();
   }
   showToast(`تم تطبيق الاستهلاك المقترح من المنتج (${sg.code}) على المنتج (${it.code}).`);
@@ -1000,6 +1085,7 @@ function loadExistingConIntoCard(mode, itemIdx) {
     saveConSendDraftToStorage();
     renderConSendView();
   } else {
+    saveConEntryLocalDraft();
     renderConEntryCards();
   }
   showToast(`تم تحميل الاستهلاك المسجل حالياً للمنتج (${it.code}).`);
@@ -1015,6 +1101,7 @@ function addConMatRowMode(mode, itemIdx, kind) {
     saveConSendDraftToStorage();
     renderConSendView();
   } else {
+    saveConEntryLocalDraft();
     renderConEntryCards();
   }
 }
@@ -1028,6 +1115,7 @@ function removeConMatRowMode(mode, itemIdx, kind, rowIdx) {
     saveConSendDraftToStorage();
     renderConSendView();
   } else {
+    saveConEntryLocalDraft();
     renderConEntryCards();
   }
 }
@@ -1041,6 +1129,7 @@ function updateConMatFieldMode(mode, itemIdx, kind, rowIdx, field, val) {
   }
   updateConCardVisualStateMode(mode, itemIdx);
   if (mode === "send") saveConSendDraftToStorage();
+  else saveConEntryLocalDraft();
 }
 
 function updateConItemOfficerNoteMode(mode, itemIdx, val) {
@@ -1049,6 +1138,7 @@ function updateConItemOfficerNoteMode(mode, itemIdx, val) {
   items[itemIdx].officerNote = val;
   updateConCardVisualStateMode(mode, itemIdx);
   if (mode === "send") saveConSendDraftToStorage();
+  else saveConEntryLocalDraft();
 }
 
 function updateConCardVisualStateMode(mode, itemIdx) {
@@ -1081,19 +1171,29 @@ function openConEntryModal(requestId) {
   }
 
   hideAlert("conEntryAlert");
-  const isEditable = Boolean(state.permissions.canFillConsumption) && (con.status !== "تم تحديد الاستهلاك" || state.permissions.department === "DEV");
+  const isEditable  = Boolean(state.permissions.canFillConsumption) && (con.status !== "تم تحديد الاستهلاك" || state.permissions.department === "DEV");
+  const localDraft  = isEditable ? loadConEntryLocalDraft(con.requestId) : null;
+  const draftByCode = new Map();
+  if (localDraft && Array.isArray(localDraft.items)) {
+    localDraft.items.forEach(di => { if (di && di.code) draftByCode.set(di.code, di); });
+  }
 
   const clonedItems = (con.items || []).map(it => {
     const live = state.inventoryMap.get(it.code) || {};
-    const fabs = Array.isArray(it.fabrics) && it.fabrics.length > 0
-      ? it.fabrics.map(f => ({ name: f.name || "", qty: f.qty !== undefined ? f.qty : "", unit: f.unit || "متر" }))
+    const dRow = draftByCode.get(it.code);
+
+    const srcFabs = (dRow && Array.isArray(dRow.fabrics)) ? dRow.fabrics : it.fabrics;
+    const srcFibs = (dRow && Array.isArray(dRow.fibers))  ? dRow.fibers  : it.fibers;
+
+    const fabs = Array.isArray(srcFabs) && srcFabs.length > 0
+      ? srcFabs.map(f => ({ name: f.name || "", qty: f.qty !== undefined ? f.qty : "", unit: f.unit || "متر" }))
       : (isEditable ? [{ name: "", qty: "", unit: "متر" }] : []);
 
-    let fibs = Array.isArray(it.fibers) && it.fibers.length > 0
-      ? it.fibers.map(f => ({ name: normalizeConFiberName(f.name || ""), qty: f.qty !== undefined ? f.qty : "", unit: f.unit || "كيلو" }))
+    let fibs = Array.isArray(srcFibs) && srcFibs.length > 0
+      ? srcFibs.map(f => ({ name: normalizeConFiberName(f.name || ""), qty: f.qty !== undefined ? f.qty : "", unit: f.unit || "كيلو" }))
       : [];
 
-    if (fibs.length === 0 && isEditable) {
+    if (!dRow && fibs.length === 0 && isEditable) {
       fibs = getDefaultFibersSafe({ desc: it.desc || live.desc || "", productName: live.productName || "" });
     }
 
@@ -1105,11 +1205,15 @@ function openConEntryModal(requestId) {
       size:          live.size || "",
       material:      live.material || "",
       requesterNote: it.requesterNote || "",
-      officerNote:   it.officerNote || "",
+      officerNote:   dRow ? (dRow.officerNote || "") : (it.officerNote || ""),
       fabrics:       fabs,
       fibers:        fibs
     };
   });
+
+  const restoredOfficerNotes = localDraft && typeof localDraft.officerNotes === "string"
+    ? localDraft.officerNotes
+    : (con.officerNotes || "");
 
   state.activeConEntry = {
     requestId:      con.requestId,
@@ -1120,11 +1224,13 @@ function openConEntryModal(requestId) {
     officerName:    con.officerName,
     completedAt:    con.completedAt,
     requesterNotes: con.requesterNotes || "",
-    officerNotes:   con.officerNotes || "",
+    officerNotes:   restoredOfficerNotes,
     isEditable:     isEditable,
     items:          clonedItems
   };
-  state.conEntryFilter = "all";
+  state.conEntryFilter     = "all";
+  state.hasUnsavedConEntry = Boolean(localDraft);
+  setConEntryDraftBadgeVisible(Boolean(localDraft));
 
   document.getElementById("conEntryTitle").textContent = `🧵 تحديد استهلاكات القماش والفايبر — ${con.requestId}`;
   const mats = state.pricingMaterials || { fabrics: [], fibers: [] };
@@ -1151,7 +1257,7 @@ function openConEntryModal(requestId) {
   const btnDone  = document.getElementById("btnSubmitConComplete");
 
   if (searchEl) searchEl.value        = "";
-  if (notesEl)  { notesEl.value = con.officerNotes || ""; notesEl.disabled = !isEditable; }
+  if (notesEl)  { notesEl.value = restoredOfficerNotes; notesEl.disabled = !isEditable; }
   if (btnDraft) btnDraft.style.display = isEditable ? "inline-flex" : "none";
   if (btnDone)  btnDone.style.display  = isEditable ? "inline-flex" : "none";
 
@@ -1162,6 +1268,10 @@ function openConEntryModal(requestId) {
   populatePricingMaterialsDatalists();
   renderConEntryCards();
   document.getElementById("conEntryModal").style.display = "flex";
+
+  if (localDraft) {
+    showToast(`تمت استعادة مسودتك المحلية المحفوظة تلقائياً للطلب (${con.requestId}).`);
+  }
 }
 
 function setConEntryFilter(f) {
@@ -1322,6 +1432,7 @@ async function submitConEntry(mode) {
     }
 
     const reqIdDone = ctx.requestId;
+    clearConEntryLocalDraft(reqIdDone);
     closeModal("conEntryModal");
     if (res.syncPatch) applyFastSyncPatch(res.syncPatch);
     else await syncAllData(true);
@@ -1365,7 +1476,22 @@ function restoreConSendDraftUI() {
   renderConSendView();
 }
 
-function buildNewConSendEntry(rec) {
+function buildNewConSendEntry(rec, preloadExisting) {
+  let fabrics = [{ name: "", qty: "", unit: "متر" }];
+  let fibers  = getDefaultFibersSafe(rec);
+
+  if (preloadExisting && state.consumptionsByCode && state.consumptionsByCode[rec.code]) {
+    const ex   = state.consumptionsByCode[rec.code];
+    const eFab = Array.isArray(ex.fabrics) ? ex.fabrics.filter(f => f && (f.name || "").trim() && Number(f.qty) > 0) : [];
+    const eFib = Array.isArray(ex.fibers)  ? ex.fibers.filter(f => f && (f.name || "").trim() && Number(f.qty) > 0)  : [];
+    if (eFab.length > 0 || eFib.length > 0) {
+      fabrics = eFab.length > 0
+        ? eFab.map(f => ({ name: f.name, qty: f.qty, unit: f.unit || "متر" }))
+        : [{ name: "", qty: "", unit: "متر" }];
+      fibers = eFib.map(f => ({ name: normalizeConFiberName(f.name), qty: f.qty, unit: f.unit || "كيلو" }));
+    }
+  }
+
   return {
     code:        rec.code,
     oldCode:     rec.oldCode || "-",
@@ -1374,8 +1500,8 @@ function buildNewConSendEntry(rec) {
     size:        rec.size || "",
     material:    rec.material || "",
     officerNote: "",
-    fabrics:     [{ name: "", qty: "", unit: "متر" }],
-    fibers:      getDefaultFibersSafe(rec)
+    fabrics:     fabrics,
+    fibers:      fibers
   };
 }
 
@@ -1385,10 +1511,14 @@ function quickAddToConSend(code) {
     showToast("إرسال الاستهلاكات مخصص لمنتجات المفروشات (Nefertity) فقط.", true);
     return;
   }
-  const existed = (state.conSendCart.items || []).some(c => c.code === item.code);
+  const hasSaved = hasSavedConsumptionForCode(item.code);
+  const existed  = (state.conSendCart.items || []).some(c => c.code === item.code);
   if (!existed) {
-    addBulkItemsToConSendCart([{ code: item.code }]);
-    showToast(`تمت إضافة المنتج (${item.code}) إلى شاشة إرسال استهلاكات المنتجات.`);
+    addBulkItemsToConSendCart([{ code: item.code, preloadExisting: hasSaved }]);
+    showToast(hasSaved
+      ? `تمت إضافة المنتج (${item.code}) وتحميل استهلاكه المسجّل سابقاً للتعديل.`
+      : `تمت إضافة المنتج (${item.code}) إلى شاشة إرسال استهلاكات المنتجات.`
+    );
   } else {
     showToast(`المنتج (${item.code}) مضاف بالفعل في قائمة الإرسال.`);
   }
@@ -1413,7 +1543,7 @@ function searchConSendItems() {
 
   for (let i = 0; i < list.length; i++) {
     const it  = list[i];
-    const hay = `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
+    const hay = it._searchHay || `${it.code} ${it.oldCode} ${it.desc}`.toLowerCase();
     if (tokens.every(t => hay.includes(t))) {
       matches.push(it);
       if (matches.length >= 25) break;
@@ -1470,9 +1600,13 @@ function selectConSendItem(code) {
   document.getElementById("conSendAcList").style.display = "none";
   document.getElementById("conSendItemSearch").value     = "";
 
-  const res = addBulkItemsToConSendCart([{ code: item.code }]);
+  const hasSaved = hasSavedConsumptionForCode(item.code);
+  const res      = addBulkItemsToConSendCart([{ code: item.code, preloadExisting: hasSaved }]);
   if (res.added > 0) {
-    showToast(`تمت إضافة المنتج (${item.code}) للتعبئة المباشرة.`);
+    showToast(hasSaved
+      ? `تمت إضافة المنتج (${item.code}) وتحميل استهلاكه المسجّل للتعديل.`
+      : `تمت إضافة المنتج (${item.code}) للتعبئة المباشرة.`
+    );
   } else {
     showToast(`المنتج (${item.code}) موجود بالفعل في القائمة.`);
   }
@@ -1490,7 +1624,10 @@ function addBulkItemsToConSendCart(itemsList) {
     }
     const exists = state.conSendCart.items.some(c => c.code === rec.code);
     if (!exists) {
-      state.conSendCart.items.push(buildNewConSendEntry(rec));
+      const shouldPreload = entry.preloadExisting !== undefined
+        ? Boolean(entry.preloadExisting)
+        : hasSavedConsumptionForCode(rec.code);
+      state.conSendCart.items.push(buildNewConSendEntry(rec, shouldPreload));
       added++;
     }
   });
@@ -1673,7 +1810,9 @@ function openConReportPrintModalById(requestId) {
 
 function openConReportPrintModal(con) {
   if (!con) return;
-  state.currentPrintedConReport = con;
+  state.currentPrintedConReport = Object.assign({}, con, {
+    officer: con.officerName || ""
+  });
 
   const showOld = getDefaultShowOldCode();
   const chkOld  = document.getElementById("chkConShowOldCode");
